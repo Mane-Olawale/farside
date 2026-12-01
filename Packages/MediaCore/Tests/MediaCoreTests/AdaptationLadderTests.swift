@@ -40,44 +40,81 @@ import Testing
         #expect(points.dropFirst().allSatisfy { $0.frameRate <= 30 })
     }
 
-    @Test func stepsDownAfterTwoSecondsBelowTheFloor() {
+    static func congested(_ estimate: Double = 8_000) -> LinkSample { LinkSample(estimateKbps: estimate, congested: true) }
+    static func clean(_ estimate: Double, sending: Double? = nil) -> LinkSample { LinkSample(estimateKbps: estimate, sendingKbps: sending) }
+
+    @Test func stepsDownAfterTwoSecondsOfCongestion() {
         var ladder = AdaptationLadder(topLongEdge: 2752, codec: .hevc)
-        let result44 = ladder.update(estimateKbps: 8_000, at: 0)
-        #expect(result44 == nil)
-        let result46 = ladder.update(estimateKbps: 8_000, at: 1)
-        #expect(result46 == nil)
-        let moved = ladder.update(estimateKbps: 8_000, at: 2)
+        let first = ladder.update(Self.congested(), at: 0)
+        #expect(first == nil)
+        let second = ladder.update(Self.congested(), at: 1)
+        #expect(second == nil)
+        let moved = ladder.update(Self.congested(), at: 2)
         #expect(moved != nil && ladder.index == 1)
     }
 
-    @Test func aShortDipDoesNotStepDown() {
+    @Test func aShortBurstDoesNotStepDown() {
         var ladder = AdaptationLadder(topLongEdge: 2752, codec: .hevc)
-        _ = ladder.update(estimateKbps: 8_000, at: 0)
-        _ = ladder.update(estimateKbps: 30_000, at: 1)
-        _ = ladder.update(estimateKbps: 8_000, at: 2)
-        let result57 = ladder.update(estimateKbps: 8_000, at: 3.5)
-        #expect(result57 == nil)
+        _ = ladder.update(Self.congested(), at: 0)
+        _ = ladder.update(Self.clean(30_000), at: 1)
+        _ = ladder.update(Self.congested(), at: 2)
+        let moved = ladder.update(Self.congested(), at: 3.5)
+        #expect(moved == nil)
         #expect(ladder.index == 0)
+    }
+
+    /// The field report of 1 December 2026: same network, 7 ms, a still desktop. The sender had
+    /// little to send, so the estimate sat at 4 to 6 Mbit/s, and the old ladder fell to 1920 px.
+    @Test func aLowEstimateAloneNeverStepsDown() {
+        var ladder = AdaptationLadder(topLongEdge: 2752, codec: .hevc)
+        for t in 0..<300 {
+            let moved = ladder.update(Self.clean(4_000 + Double(t % 3) * 1_000, sending: 1_500), at: Double(t))
+            #expect(moved == nil)
+        }
+        #expect(ladder.current.rung == 5 && ladder.current.frameRate == 60)
     }
 
     @Test func stepsUpOnlyAfterTenSecondsWithMargin() {
         var ladder = AdaptationLadder(topLongEdge: 2752, codec: .hevc, startKbps: 6_000)
         let start = ladder.index
-        let target = ladder.points[start - 1].floorKbps
-        // Just above the next floor is not enough.
-        for t in 0...12 { _ = ladder.update(estimateKbps: Double(target) * 1.1, at: Double(t)) }
+        let target = Double(ladder.points[start - 1].floorKbps)
+        // Just above the next floor, with the sender using all of it, is not enough.
+        for t in 0...12 { _ = ladder.update(Self.clean(target * 1.1, sending: target * 1.1), at: Double(t)) }
         #expect(ladder.index == start)
-        for t in 13...22 { _ = ladder.update(estimateKbps: Double(target) * 1.3, at: Double(t)) }
+        for t in 13...22 { _ = ladder.update(Self.clean(target * 1.3, sending: target * 1.3), at: Double(t)) }
         #expect(ladder.index == start)
-        _ = ladder.update(estimateKbps: Double(target) * 1.3, at: 23)
+        _ = ladder.update(Self.clean(target * 1.3, sending: target * 1.3), at: 23)
         #expect(ladder.index == start - 1)
+    }
+
+    @Test func aQuietSenderStepsUpOnACleanLink() {
+        // A still screen sends little, so the estimate stays low; a clean link is enough to climb.
+        var ladder = AdaptationLadder(topLongEdge: 2752, codec: .hevc, startKbps: 6_000)
+        let start = ladder.index
+        for t in 0...10 { _ = ladder.update(Self.clean(5_000, sending: 1_500), at: Double(t)) }
+        #expect(ladder.index == start - 1)
+    }
+
+    @Test func failedStepUpsBackOff() {
+        var ladder = AdaptationLadder(topLongEdge: 2752, codec: .hevc, startKbps: 6_000)
+        let start = ladder.index
+        var t = 0.0
+        // Climb after 10 s, then congestion undoes it.
+        while ladder.index == start { _ = ladder.update(Self.clean(5_000, sending: 1_500), at: t); t += 1 }
+        let firstClimb = t
+        while ladder.index != start { _ = ladder.update(Self.congested(), at: t); t += 1 }
+        // The next climb waits 20 s, not 10.
+        let since = t
+        while ladder.index == start { _ = ladder.update(Self.clean(5_000, sending: 1_500), at: t); t += 1 }
+        #expect(firstClimb <= 11)
+        #expect(t - since >= 20)
     }
 
     @Test func pressureStepsDownEvenWithBandwidth() {
         var ladder = AdaptationLadder(topLongEdge: 2752, codec: .hevc)
-        _ = ladder.update(estimateKbps: 40_000, pressured: true, at: 0)
-        let result78 = ladder.update(estimateKbps: 40_000, pressured: true, at: 2)
-        #expect(result78 != nil)
+        _ = ladder.update(LinkSample(estimateKbps: 40_000, pressured: true), at: 0)
+        let moved = ladder.update(LinkSample(estimateKbps: 40_000, pressured: true), at: 2)
+        #expect(moved != nil)
     }
 
     @Test func limitsRemovePointsAndCapTheCeiling() {
@@ -104,10 +141,13 @@ import Testing
     }
 }
 
-/// The network profiles of plan section 17, run against the ladder with a modelled bandwidth
-/// estimate: about 85 percent of the link, with noise that grows with loss and jitter. The
-/// nightly workflow runs these, and so does every pull request. Real shaped-network runs use
-/// Tools/netprofile.sh.
+/// The network profiles of plan section 17, run against the ladder with a modelled link. The
+/// sender sends what the content needs, up to the point's ceiling and the estimate. The estimate
+/// climbs about 8 percent a second toward 85 percent of the link but, as in WebRTC, only a little
+/// above what is sent. A point whose floor the link cannot carry builds a queue, which the
+/// congestion detector sees. Moving content needs the point's full ceiling; a still screen about
+/// 1.5 Mbit/s. The nightly workflow runs these, and so does every pull request. Real
+/// shaped-network runs use Tools/NetProfiles/netprofile.sh.
 @Suite struct NetworkProfileTests {
     struct Profile {
         let name: String
@@ -134,13 +174,31 @@ import Testing
         }
     }
 
-    static func run(_ profile: Profile, mode: QualityMode, seconds: Int = 180, seed: UInt64 = 7) -> AdaptationLadder {
+    /// The modelled link and sender.
+    struct Link {
+        let profile: Profile
+        var noise: Noise
+        var estimate = 20_000.0  // x-google-start-bitrate
+
+        static let stillKbps = 1_500.0
+
+        mutating func sample(at point: LadderPoint, moving: Bool) -> LinkSample {
+            let demand = moving ? Double(point.ceilingKbps) : Self.stillKbps
+            let sending = min(demand, Double(point.ceilingKbps), estimate)
+            let capacity = profile.bandwidthKbps * 0.85 * (1 + profile.noise * noise.next())
+            estimate = min(capacity, max(estimate * 1.08, sending * 1.3), 40_000)
+            // A point whose floor is more than the link carries is starved: a queue builds.
+            let congested = Double(point.floorKbps) > profile.bandwidthKbps * 0.9
+            return LinkSample(estimateKbps: estimate, sendingKbps: sending, congested: congested)
+        }
+    }
+
+    static func run(_ profile: Profile, mode: QualityMode, seconds: Int = 180, seed: UInt64 = 7,
+                    moving: (Int) -> Bool = { _ in true }) -> AdaptationLadder {
         var ladder = AdaptationLadder(topLongEdge: 2752, codec: .hevc, mode: mode)
-        var noise = Noise(state: seed)
+        var link = Link(profile: profile, noise: Noise(state: seed))
         for t in 0..<seconds {
-            // The transport's estimate never exceeds the sender's maximum.
-            let estimate = min(profile.bandwidthKbps * 0.85 * (1 + profile.noise * noise.next()), 40_000)
-            _ = ladder.update(estimateKbps: estimate, at: Double(t))
+            _ = ladder.update(link.sample(at: ladder.current, moving: moving(t)), at: Double(t))
         }
         return ladder
     }
@@ -156,22 +214,73 @@ import Testing
         }
     }
 
+    @Test func aStillScreenOnALanStaysAtTheTop() {
+        for mode in QualityMode.allCases {
+            let ladder = Self.run(Self.profiles[0], mode: mode, seconds: 600, moving: { _ in false })
+            #expect(ladder.index == 0, "\(mode)")
+        }
+    }
+
+    @Test func workThatMixesStillAndMotionOnALanStaysAtTheTop() {
+        // Typing and reading, with a scroll or a video every so often.
+        let ladder = Self.run(Self.profiles[0], mode: .balanced, seconds: 600, moving: { $0 % 30 < 5 })
+        #expect(ladder.index == 0)
+    }
+
     @Test func settledLadderDoesNotFlap() {
         var ladder = Self.run(Self.profiles[3], mode: .balanced)
+        var link = Link(profile: Self.profiles[3], noise: Noise(state: 99))
         var moves = 0
-        var noise = Noise(state: 99)
         for t in 180..<480 {
-            if ladder.update(estimateKbps: 6_000 * 0.85 * (1 + 0.15 * noise.next()), at: Double(t)) != nil { moves += 1 }
+            if ladder.update(link.sample(at: ladder.current, moving: true), at: Double(t)) != nil { moves += 1 }
         }
         #expect(moves <= 2)
     }
 
     @Test func handoverRecoversTheRung() {
         var ladder = AdaptationLadder(topLongEdge: 2752, codec: .hevc)
-        for t in 0..<3 { _ = ladder.update(estimateKbps: 0, at: Double(t)) }
+        for t in 0..<3 { _ = ladder.update(LinkSample(estimateKbps: 300, congested: true), at: Double(t)) }
         let dipped = ladder.index
-        for t in 3..<120 { _ = ladder.update(estimateKbps: 40_000, at: Double(t)) }
+        for t in 3..<120 { _ = ladder.update(LinkSample(estimateKbps: 40_000, sendingKbps: 2_000), at: Double(t)) }
         #expect(dipped > 0 && ladder.index == 0)
+    }
+}
+
+@Suite struct CongestionDetectorTests {
+    @Test func sendRateComesFromBytes() {
+        var detector = CongestionDetector()
+        detector.add(SenderCounters(bytesSent: 0), at: 0)
+        detector.add(SenderCounters(bytesSent: 250_000), at: 1)
+        #expect(detector.sendingKbps == 2_000)
+        #expect(!detector.congested)
+    }
+
+    @Test func lossOfTwoPercentIsCongestion() {
+        var detector = CongestionDetector()
+        detector.add(SenderCounters(packetsSent: 0, packetsLost: 0), at: 0)
+        detector.add(SenderCounters(packetsSent: 1_000, packetsLost: 10), at: 1)
+        #expect(!detector.congested)
+        detector.add(SenderCounters(packetsSent: 2_000, packetsLost: 40), at: 2)
+        #expect(detector.congested)
+    }
+
+    @Test func aFewPacketsSayNothingAboutLoss() {
+        var detector = CongestionDetector()
+        detector.add(SenderCounters(packetsSent: 0, packetsLost: 0), at: 0)
+        detector.add(SenderCounters(packetsSent: 20, packetsLost: 5), at: 1)
+        #expect(!detector.congested)
+    }
+
+    @Test func aGrowingRoundTripIsCongestion() {
+        var detector = CongestionDetector()
+        detector.add(SenderCounters(roundTrip: 0.007), at: 0)
+        detector.add(SenderCounters(roundTrip: 0.020), at: 1)
+        #expect(!detector.congested)
+        detector.add(SenderCounters(roundTrip: 0.045), at: 2)
+        #expect(detector.congested)
+        // A new, higher base after 30 s is the path, not a queue.
+        for t in 3...40 { detector.add(SenderCounters(roundTrip: 0.045), at: Double(t)) }
+        #expect(!detector.congested)
     }
 }
 

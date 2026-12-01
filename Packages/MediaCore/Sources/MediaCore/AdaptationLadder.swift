@@ -1,5 +1,9 @@
 // The adaptation ladder (plan section 8): which resolution and frame rate the stream runs at,
-// moved by the transport's bandwidth estimate. Pure logic, driven once a second by the host.
+// moved by signs of congestion on the link. Pure logic, driven once a second by the host.
+//
+// The bandwidth estimate alone is not a sign of a slow link. When the sender has little to send,
+// as with a still desktop, the estimate only climbs a little above what is sent, so on a fast
+// network it can sit at 5 Mbit/s. Stepping down on it pulled LAN sessions to 1920 px at 30 fps.
 
 /// The iPad's preference (plan section 7, floating toolbar: quality).
 public enum QualityMode: String, Sendable, Codable, CaseIterable {
@@ -44,7 +48,8 @@ public struct LadderPoint: Sendable, Equatable, CustomStringConvertible {
     /// Pixels on the stream's long edge.
     public var longEdge: Int
     public var frameRate: Int
-    /// Below this estimate for 2 s, the ladder steps down.
+    /// The bitrate this point needs to look right. Stepping up needs the estimate 20 percent
+    /// above the next point's floor, unless the sender is far below the estimate.
     public var floorKbps: Int
     /// The sender's maximum bitrate at this point.
     public var ceilingKbps: Int
@@ -52,12 +57,43 @@ public struct LadderPoint: Sendable, Equatable, CustomStringConvertible {
     public var description: String { "rung \(rung) \(longEdge)px \(frameRate)fps \(floorKbps)-\(ceilingKbps)kbps" }
 }
 
+/// What the host knows about the link for one second of the quality loop.
+public struct LinkSample: Sendable, Equatable {
+    /// The transport's bandwidth estimate.
+    public var estimateKbps: Double
+    /// What the video sender actually sent over the last second, if known.
+    public var sendingKbps: Double?
+    /// Loss or queueing delay on the link (see `CongestionDetector`).
+    public var congested: Bool
+    /// The encoder could not keep up at this point, for example dropping frames at the gate.
+    public var pressured: Bool
+
+    public init(estimateKbps: Double, sendingKbps: Double? = nil, congested: Bool = false, pressured: Bool = false) {
+        self.estimateKbps = estimateKbps
+        self.sendingKbps = sendingKbps
+        self.congested = congested
+        self.pressured = pressured
+    }
+
+    /// The sender is using well under the estimate, so the estimate says little about the link.
+    var appLimited: Bool {
+        guard let sendingKbps else { return false }
+        return sendingKbps < estimateKbps * AdaptationLadder.appLimitedShare
+    }
+}
+
 public struct AdaptationLadder: Sendable {
-    /// Seconds below the floor, or under pressure, before stepping down.
+    /// Seconds of congestion or pressure before stepping down.
     public static let stepDownAfter = 2.0
-    /// Seconds 20 percent above the next point's floor before stepping up.
+    /// Seconds of a clean link before stepping up. Doubles after each step up that had to be
+    /// undone, up to `maxStepUpAfter`.
     public static let stepUpAfter = 10.0
+    public static let maxStepUpAfter = 160.0
+    /// A step down this soon after a step up counts as a failed step up.
+    public static let failedStepUpWindow = 20.0
     public static let stepUpMargin = 1.2
+    /// Sending under this share of the estimate means the sender, not the link, sets the rate.
+    public static let appLimitedShare = 0.6
 
     /// Every point this ladder may use, best first, after limits.
     public private(set) var points: [LadderPoint]
@@ -68,6 +104,8 @@ public struct AdaptationLadder: Sendable {
     private let codec: VideoCodec
     private var lowSince: Double?
     private var highSince: Double?
+    private var lastStepUp: Double?
+    private var stepUpWait = Self.stepUpAfter
 
     public var current: LadderPoint { points[index] }
 
@@ -150,39 +188,48 @@ public struct AdaptationLadder: Sendable {
         return sixty + slower
     }
 
-    /// One update from the host's stats loop. `pressured` is true when the encoder is struggling at
-    /// this point, for example dropping frames to hold its quantizer cap. Returns the new point
-    /// when the ladder moved.
-    public mutating func update(estimateKbps: Double, pressured: Bool = false, at time: Double) -> LadderPoint? {
-        let floor = Double(current.floorKbps)
-        if (estimateKbps < floor || pressured) && index < points.count - 1 {
+    /// One update from the host's stats loop. Returns the new point when the ladder moved.
+    ///
+    /// Down: 2 s of congestion (loss or queueing delay) or encoder pressure. A low estimate alone
+    /// never steps down. Up: a clean link for `stepUpAfter`, with the estimate 20 percent above the
+    /// next point's floor or the sender far below the estimate. A step up that is undone within
+    /// 20 s doubles the wait for the next one.
+    public mutating func update(_ sample: LinkSample, at time: Double) -> LadderPoint? {
+        if (sample.congested || sample.pressured) && index < points.count - 1 {
             highSince = nil
             let since = lowSince ?? time
             lowSince = since
-            if time - since >= Self.stepDownAfter {
-                index += 1
-                lowSince = nil
-                return current
+            guard time - since >= Self.stepDownAfter else { return nil }
+            if let up = lastStepUp, time - up <= Self.failedStepUpWindow {
+                stepUpWait = min(stepUpWait * 2, Self.maxStepUpAfter)
             }
-            return nil
+            lastStepUp = nil
+            index += 1
+            lowSince = nil
+            return current
         }
         lowSince = nil
-        guard index > 0, !pressured else {
+        if let up = lastStepUp, time - up > Self.failedStepUpWindow * 3 {
+            // A step up that held for a minute: the link has room again.
+            stepUpWait = Self.stepUpAfter
+            lastStepUp = nil
+        }
+        guard index > 0, !sample.congested, !sample.pressured else {
             highSince = nil
             return nil
         }
-        if estimateKbps >= Double(points[index - 1].floorKbps) * Self.stepUpMargin {
-            let since = highSince ?? time
-            highSince = since
-            if time - since >= Self.stepUpAfter {
-                index -= 1
-                highSince = nil
-                return current
-            }
-        } else {
+        let roomy = sample.estimateKbps >= Double(points[index - 1].floorKbps) * Self.stepUpMargin
+        guard roomy || sample.appLimited else {
             highSince = nil
+            return nil
         }
-        return nil
+        let since = highSince ?? time
+        highSince = since
+        guard time - since >= stepUpWait else { return nil }
+        index -= 1
+        highSince = nil
+        lastStepUp = time
+        return current
     }
 
     /// A new preference or new limits. Keeps the nearest point that still exists. Returns the new
