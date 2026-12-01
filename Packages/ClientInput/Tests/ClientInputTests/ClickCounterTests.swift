@@ -12,8 +12,8 @@ import Testing
     @Test func slowOrMovedOrOtherButtonStartsAgain() {
         var c = ClickCounter()
         _ = c.down(1, at: Point2(10, 10), time: .zero)
-        #expect(c.down(1, at: Point2(10, 10), time: .milliseconds(500)) == 1)
-        #expect(c.down(1, at: Point2(30, 10), time: .milliseconds(600)) == 1)
-        #expect(c.down(2, at: Point2(30, 10), time: .milliseconds(700)) == 1)
+        #expect(c.down(1, at: Point2(10, 10), time: .milliseconds(700)) == 1)
+        #expect(c.down(1, at: Point2(30, 10), time: .milliseconds(800)) == 1)
+        #expect(c.down(2, at: Point2(30, 10), time: .milliseconds(900)) == 1)
     }
 }
