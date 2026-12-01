@@ -1860,10 +1860,21 @@ Results (23 November 2026, M3 Pro Mac with an external display, iPad Pro M4, hom
 | 2. iPad Wi-Fi off and on | Passed. The iPad reconnected by itself within the 3 s |
 | 3. 20 s in the background | Passed. The session paused and resumed within 2 s |
 | 4. Host killed | Passed. Back in 0.2 s and online with the backend 0.5 s later |
-| 5. 8 idle hours | To run overnight |
+| 5. 8 idle hours | Passed, and went further: about a week of daily use from Abuja while the Mac stayed at home in Ibadan, over mixed mobile and hotel networks |
 | 6. Screen Recording revoked mid-session | Passed. The iPad says the Mac needs Screen Recording |
 
 Also tried on the devices: display switching, the disconnect shortcut, attended mode (allow and decline) and lock when the session ends. Take over is covered by tests only, as there is one iPad.
+
+Field use, Ibadan to Abuja (late November 2026): real work over the internet all through, with nothing that blocked work, including on poor connections. Notes, and where each goes:
+
+| Note | Where it goes |
+| --- | --- |
+| Double click with the trackpad did not work | Fixed in Phase 4: the release of the second click carried click state 1 |
+| After leaving the app mid-reconnect, Connection lost stayed on screen and never reconnected; only a new session helped | Fixed in Phase 4: backgrounding left a stale reconnecting flag. The ended screen now also offers Reconnect |
+| Leaving Farside for another app pauses the session, and returning reconnects | By design (section 7, app lifecycle). Phase 6 tries Picture in Picture, which can keep the session running while another app is in front |
+| The Magic Keyboard's three-finger swipe up goes to iPadOS, not the Mac | iPadOS keeps system trackpad gestures, so no app can take them. Phase 6: Mission Control, App Exposé and Spaces in the toolbar's shortcuts |
+| Display switching works, but could be quicker to reach | Phase 6: a display switcher in the toolbar with each display's name and arrangement, plus a keyboard shortcut for the next display |
+| Usable on poor networks, and worth making faster there | Phase 5: the ladder, playout delay and the relay round trip |
 
 ### Phase 5: Stream quality (weeks 14 to 16)
 
@@ -1894,6 +1905,8 @@ Goal: the small things that decide whether you reach for it daily.
 - [ ] Clipboard in both directions with the section 10 rules.
 - [ ] Shortcut remaps, complete toolbar, sticky modifiers, function keys.
 - [ ] Three-finger gestures, scroll direction setting, trackpad acceleration tuning.
+- [ ] Toolbar buttons for Mission Control, App Exposé and switching Spaces, since iPadOS keeps the hardware trackpad's three-finger swipes. A display switcher with names and arrangement, and a next-display shortcut.
+- [ ] Picture in Picture experiment: keep the session running while another app is in front, instead of pausing.
 - [ ] Pencil click, drag and hover. Pressure experiment, limited to 2 days.
 - [ ] Pointer lock mode.
 - [ ] Fill and actual-size viewports, sharper scaling filter, match-iPad-shape option.

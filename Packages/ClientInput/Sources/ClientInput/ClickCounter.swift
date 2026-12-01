@@ -3,12 +3,13 @@ import InputModel
 /// Counts quick clicks of a trackpad or mouse into double and triple clicks, as the Mac would
 /// (plan section 9, replay rules: the second down and up carry click state 2).
 public struct ClickCounter: Sendable {
+    /// The Mac's default double-click interval.
     public var interval: Duration
     /// Points the pointer may move between clicks.
     public var distance: Double
     private var last: (at: Point2, time: Duration, count: Int, button: Int)?
 
-    public init(interval: Duration = .milliseconds(350), distance: Double = 6) {
+    public init(interval: Duration = .milliseconds(500), distance: Double = 6) {
         self.interval = interval
         self.distance = distance
     }

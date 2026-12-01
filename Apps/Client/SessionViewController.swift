@@ -32,7 +32,7 @@ final class SessionViewController: UIViewController, UIPointerInteractionDelegat
     private let haptics = UIImpactFeedbackGenerator(style: .medium)
     private var clicks = ClickCounter()
     /// The trackpad or mouse button held, by the indirect touch that pressed it.
-    private var pointerButton: (touch: ObjectIdentifier, button: GestureAction.Button)?
+    private var pointerButton: (touch: ObjectIdentifier, button: GestureAction.Button, clicks: Int)?
     private var trackpadMomentum = ScrollMomentum()
     private var lastTrackpadTranslation = CGPoint.zero
     private var lastWheelTranslation = CGPoint.zero
@@ -179,8 +179,8 @@ final class SessionViewController: UIViewController, UIPointerInteractionDelegat
         case .began:
             guard pointerButton == nil else { return }
             let button: GestureAction.Button = event?.buttonMask.contains(.secondary) == true ? .right : .left
-            pointerButton = (id, button)
             let count = clicks.down(button == .left ? 1 : 2, at: point, time: .seconds(touch.timestamp))
+            pointerButton = (id, button, count)
             perform([.move(point), .button(button, down: true, at: point, clickCount: count)])
         case .moved:
             guard pointerButton?.touch == id else { return }
@@ -188,7 +188,8 @@ final class SessionViewController: UIViewController, UIPointerInteractionDelegat
         case .ended, .cancelled:
             guard let held = pointerButton, held.touch == id else { return }
             pointerButton = nil
-            perform([.button(held.button, down: false, at: point, clickCount: 1)])
+            // The up carries the down's count: macOS sees a double click only when both do.
+            perform([.button(held.button, down: false, at: point, clickCount: held.clicks)])
         }
     }
 

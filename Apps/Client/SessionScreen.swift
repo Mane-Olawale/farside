@@ -270,7 +270,11 @@ private struct StatusPanel: View {
                     Button("Take Over") { connection.takeOver() }
                         .buttonStyle(.borderedProminent)
                 }
-                if reason == .busy {
+                if connection.canRetry(after: reason) {
+                    Button("Reconnect") { connection.retry() }
+                        .buttonStyle(.borderedProminent)
+                }
+                if reason == .busy || connection.canRetry(after: reason) {
                     Button("Back to Macs", action: close).buttonStyle(.bordered)
                 } else {
                     Button("Back to Macs", action: close).buttonStyle(.borderedProminent)
