@@ -19,18 +19,63 @@ final class KeyboardModel {
     @ObservationIgnored private let send: (Envelope.OneOf_Body) -> Void
     /// The session view shows or hides the software keyboard.
     @ObservationIgnored var onSoftwareKeyboardChange: ((Bool) -> Void)?
+    /// Command V waits for this before it goes, so the iPad's copy reaches the Mac first (plan
+    /// section 10, clipboard).
+    @ObservationIgnored var beforePaste: ((@escaping () -> Void) -> Void)?
+    /// A shortcut the iPad keeps for itself, such as next display. Returns true when it was one.
+    @ObservationIgnored var localShortcut: ((UInt32, ModifierSet) -> Bool)?
+    /// Type what I see (plan section 9).
+    @ObservationIgnored var typeWhatISee = false
+    /// Events held while a paste waits for the clipboard, sent in order afterwards.
+    @ObservationIgnored private var held: [KeyboardState.KeyEvent]?
+    /// Keys whose down was consumed here (as text or a local shortcut), so their up is too.
+    @ObservationIgnored private var consumed: Set<UInt32> = []
 
     init(send: @escaping (Envelope.OneOf_Body) -> Void) {
         self.send = send
+    }
+
+    /// The editable remap table from Settings (plan section 9).
+    func setRemaps(_ rules: [ShortcutRemap.Rule]) {
+        state.remap = ShortcutRemap(rules: rules)
     }
 
     var anyHeld: Bool { state.anyHeld }
 
     // MARK: Sources
 
-    func hardware(_ usage: UInt32, down: Bool, capsLock: Bool?) {
-        emit(state.hardware(usage, down: down, capsLock: capsLock))
+    func hardware(_ usage: UInt32, down: Bool, capsLock: Bool?, characters: String = "") {
+        if !down, consumed.remove(usage) != nil { return }
+        let modifiers = state.tracker.current
+        if down, held == nil, localShortcut?(usage, modifiers) == true {
+            consumed.insert(usage)
+            return
+        }
+        if down, held == nil, typeWhatISee, let text = TypeWhatISee.text(usage: usage, characters: characters, held: modifiers) {
+            consumed.insert(usage)
+            send(.text(.with { $0.text = text }))
+            return
+        }
+        let events = state.hardware(usage, down: down, capsLock: capsLock)
+        if held != nil {
+            held?.append(contentsOf: events)
+            return
+        }
+        let isPaste = down && usage == Self.vUsage && !modifiers.isDisjoint(with: .command)
+            && modifiers.isDisjoint(with: [.control, .option])
+        if isPaste, let beforePaste {
+            held = events
+            beforePaste { [weak self] in
+                guard let self, let events = self.held else { return }
+                self.held = nil
+                self.emit(events)
+            }
+            return
+        }
+        emit(events)
     }
+
+    static let vUsage: UInt32 = 0x19
 
     /// A toolbar key, or Return and Delete from the software keyboard.
     func tap(_ usage: UInt32) {
