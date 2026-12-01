@@ -70,6 +70,14 @@ final class HostController {
     @ObservationIgnored private var displayObserver: DisplayObserver?
     @ObservationIgnored private var activity: NSObjectProtocol?
     @ObservationIgnored private var statsTask: Task<Void, Never>?
+    @ObservationIgnored private var qualityTask: Task<Void, Never>?
+    /// Whether this Mac can make a low-latency HEVC encoder. Checked once; without it the Mac
+    /// offers only H.264 (plan section 8, encoder settings).
+    @ObservationIgnored private lazy var hevcAvailable: Bool = {
+        let ok = (try? VideoEncoder(settings: EncoderSettings(codec: .hevc, width: 1280, height: 720, bitrate: 4_000_000))) != nil
+        if !ok { log.error("no low-latency HEVC encoder on this Mac: offering H.264 only") }
+        return ok
+    }()
     /// Changes whenever the menu should be rebuilt.
     @ObservationIgnored var onChange: (() -> Void)? {
         didSet {
@@ -304,9 +312,12 @@ final class HostController {
         // Each session's callbacks carry its own media, so a session ended by a take over cannot
         // clear the one that replaced it.
         let owner = MediaBox()
+        // System audio, mono Opus through WebRTC's audio track (plan section 10, spike S4).
+        let audio = InjectedAudioInput()
         let media = HostMedia(
             input: input,
             cursorInVideo: !cursorShapesWork,
+            audio: audio,
             onState: { [weak self] state, client in
                 Task { @MainActor in self?.sessionChanged(state, client: client, media: owner.media) }
             },
@@ -316,12 +327,16 @@ final class HostController {
         let log = self.log
         let session = HostSession(signaling: connection, local: HostIdentity.deviceInfo(), delegate: media,
                                   log: { text in log.info("\(text, privacy: .public)") })
+        var configuration = configuration
+        if !hevcAvailable { configuration.codecs = [.h264] }
+        var handlers = session.transportHandlers()
+        handlers.encoded = { [weak media] report in media?.encoded(report) }
         let transport = WebRTCTransport(
-            role: .host, configuration: configuration,
+            role: .host, configuration: configuration, audio: .send(audio),
             makeEncoder: { codec, width, height, bitrate in
                 try? VideoEncoder(settings: EncoderSettings(codec: codec, width: width, height: height, bitrate: bitrate))
             },
-            handlers: session.transportHandlers())
+            handlers: handlers)
         media.use(transport)
         owner.media = media
         self.media = media
@@ -340,6 +355,7 @@ final class HostController {
         clientName = client?.name
         switch state {
         case .securing, .streaming, .paused, .recovering:
+            if state == .streaming, qualityTask == nil { startQualityLoop() }
             if state == .streaming, statsTask == nil {
                 startStatsLog()
                 refreshPeerToPeer()
@@ -385,6 +401,38 @@ final class HostController {
         activity = nil
         statsTask?.cancel()
         statsTask = nil
+        qualityTask?.cancel()
+        qualityTask = nil
+    }
+
+    /// Once a second while a session is live (plan section 8): the adaptation ladder reads the
+    /// transport's estimate, the sender gets the ladder's ceiling, and the iPad gets a stats
+    /// report and a clock map. When the ladder moves, the stream is applied again.
+    private func startQualityLoop() {
+        qualityTask = Task { [weak self] in
+            let start = ContinuousClock.now
+            var lastLimits: SendLimits?
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard let self, let transport = self.transport, let media = self.media, let session = self.session else { return }
+                guard self.sessionState == .streaming else { continue }
+                let stats = await transport.stats()
+                let counters = transport.takeEncoderCounters()
+                let elapsed = ContinuousClock.now - start
+                let time = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
+                let (report, moved) = media.qualityTick(stats: stats, counters: counters, at: time)
+                if let point = media.currentPoint {
+                    let limits = SendLimits(maxBitrateKbps: point.ceilingKbps, maxFrameRate: point.frameRate)
+                    if limits != lastLimits {
+                        transport.setSendLimits(limits)
+                        lastLimits = limits
+                    }
+                }
+                if moved { session.reapply() }
+                session.sendReport(.statsReport(report))
+                if let map = media.clockMap() { session.sendReport(.clockMap(map)) }
+            }
+        }
     }
 
     /// One line every 5 s while streaming: what capture delivered and what the encoder sent.
