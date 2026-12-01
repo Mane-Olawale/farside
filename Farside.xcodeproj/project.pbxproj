@@ -14,6 +14,7 @@
 		0B89B673A79FF33EB0DC1C57 /* ProbeMessages.swift in Sources */ = {isa = PBXBuildFile; fileRef = D98F21FDD1D45C214B111F91 /* ProbeMessages.swift */; };
 		0BDB1FC62AE363EEF8C5143D /* WireProtocol in Frameworks */ = {isa = PBXBuildFile; productRef = A66C36079F4A1498908EAEAE /* WireProtocol */; };
 		0C26E23539C9D92362AAE827 /* LoopbackApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C4A577794B0A5A5DF0730A1 /* LoopbackApp.swift */; };
+		0CCCF86A817592F01ACE8261 /* StreamPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 19BC3B259D1BB3111ACF1B8F /* StreamPreferences.swift */; };
 		0CE9E3081C9C61236DB32E18 /* ClientPairing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B01E82E5089BEDAC0E4C8F3 /* ClientPairing.swift */; };
 		0E68CA05A95CE970D8F685BB /* SessionTransport in Frameworks */ = {isa = PBXBuildFile; productRef = 71C4972CA0A949A40F3F5542 /* SessionTransport */; };
 		0EC665B9F97F4B5026B731A4 /* CodeReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3968D6C4E5DDCE05E626A946 /* CodeReader.swift */; };
@@ -122,6 +123,7 @@
 		122668BCE43BC3CB39D2786A /* HostPairing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostPairing.swift; sourceTree = "<group>"; };
 		1532C369ED4863404CA2FD0C /* CursorModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CursorModel.swift; sourceTree = "<group>"; };
 		156ED8758A27FE94D7140E5B /* S3ViewerApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = S3ViewerApp.swift; sourceTree = "<group>"; };
+		19BC3B259D1BB3111ACF1B8F /* StreamPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamPreferences.swift; sourceTree = "<group>"; };
 		1EC3EB628E049AB5B0F550FC /* BackendClient */ = {isa = PBXFileReference; lastKnownFileType = folder; name = BackendClient; path = Packages/BackendClient; sourceTree = SOURCE_ROOT; };
 		243B4BAB933AC114C841C747 /* HostCapture */ = {isa = PBXFileReference; lastKnownFileType = folder; name = HostCapture; path = Packages/HostCapture; sourceTree = SOURCE_ROOT; };
 		244E83D880A746A25BD56941 /* ClientBackend.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClientBackend.swift; sourceTree = "<group>"; };
@@ -379,6 +381,7 @@
 				8BE9A95EB3D0E628FD44400E /* PairingSheet.swift */,
 				BD16B6752507F70D5A529064 /* SessionScreen.swift */,
 				395A52FEB6A32EA90B1184C7 /* SessionViewController.swift */,
+				19BC3B259D1BB3111ACF1B8F /* StreamPreferences.swift */,
 			);
 			path = Client;
 			sourceTree = "<group>";
@@ -929,6 +932,7 @@
 				26036AA7E7330C8622A3F96E /* PairingSheet.swift in Sources */,
 				F83B7E00227A0C5913D25F76 /* SessionScreen.swift in Sources */,
 				E8228E7A86D64DC92B5A7397 /* SessionViewController.swift in Sources */,
+				0CCCF86A817592F01ACE8261 /* StreamPreferences.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
