@@ -415,8 +415,12 @@ public final class WebRTCTransport: SessionTransport, @unchecked Sendable {
                     s.nackCount = d("nackCount")
                     s.pliCount = d("pliCount")
                     s.bytesSent = d("bytesSent")
+                    s.packetsSent = d("packetsSent")
                     s.frameWidth = d("frameWidth")
                     s.frameHeight = d("frameHeight")
+                case "remote-inbound-rtp" where (v["kind"] as? String) == "video":
+                    s.remotePacketsLost = d("packetsLost")
+                    s.remoteRoundTripTime = d("roundTripTime")
                 case "inbound-rtp" where (v["kind"] as? String) == "video":
                     s.codec = (v["codecId"] as? String).flatMap { codecIds[$0] }
                     s.decoderImplementation = v["decoderImplementation"] as? String

@@ -644,8 +644,8 @@ WebRTC's bandwidth estimate feeds the encoder's bitrate directly. When bitrate a
 | 1 | 1280 | 30 | 1.5 to 3 |
 | 0 | 960 | 15 to 30 | Below 1.5 |
 
-- **Step down** when the estimate stays under the rung's floor for 2 s, or the average quantizer stays above the cap for 2 s.
-- **Step up** when the estimate stays 20 percent above the next rung's floor for 10 s.
+- **Step down** after 2 s of congestion (loss of 2 percent or more, or a round trip 30 ms above its 30 s low), or 2 s of encoder pressure. A low estimate alone never steps down: when the sender has little to send, as with a still desktop, the estimate only climbs a little above what is sent, and on a LAN it can sit at 5 Mbit/s.
+- **Step up** after 10 s on a clean link, with the estimate 20 percent above the next rung's floor or the sender under 60 percent of the estimate. A step up undone within 20 s doubles the wait for the next one, up to 160 s.
 - **Order of sacrifice** for desktop work: bitrate first, then frame rate from 60 to 30, then resolution. The Smoother preference reverses the last two.
 - A resolution change costs a key frame, which is why stepping up is slow and stepping down is fast.
 - H.264 uses the same rungs with about 40 percent more bitrate.
@@ -1902,7 +1902,7 @@ Built (30 November 2026, `phase-5`). What each item became:
 
 | Item | What was built |
 | --- | --- |
-| Ladder with hysteresis | `MediaCore.AdaptationLadder`: the section 8 rungs from the top size and codec (H.264 needs 40 percent more), points per quality mode (balanced: frame rate then resolution; sharper: 30 fps from the first step, resolution last; smoother: resolution first), down after 2 s under the floor or under encoder pressure, up after 10 s 20 percent above the next floor. A 30 fps point's floor is 75 percent of the rung's, 15 fps 50 percent. The host runs it once a second from the transport's bandwidth estimate; pressure is the gate dropping a quarter of the frames |
+| Ladder with hysteresis | `MediaCore.AdaptationLadder`: the section 8 rungs from the top size and codec (H.264 needs 40 percent more), points per quality mode (balanced: frame rate then resolution; sharper: 30 fps from the first step, resolution last; smoother: resolution first), down after 2 s of congestion or encoder pressure, up after 10 s on a clean link (see section 8; changed on 1 December 2026 after a LAN session fell to 1920 px, because the first version stepped down on a low estimate alone). A 30 fps point's floor is 75 percent of the rung's, 15 fps 50 percent. The host runs it once a second; `MediaCore.CongestionDetector` reads loss and the RTCP round trip from the sender's statistics, and pressure is the gate dropping a quarter of the frames |
 | Resolution switching without dropping the session | When the ladder moves, the host applies the iPad's last request again: the iPad hears the new size in StreamConfigApplied and capture restarts at it inside the same session. The sender's ceiling follows the point |
 | Quality preference | Sharper, Balanced, Smoother in the toolbar's quality menu, with Data Saver (3 Mbit/s, 30 fps) and Mac Audio. Remembered on the iPad |
 | Static screen refinement | Three passes of the last frame, 100 ms apart, after motion stops; the timer stops when done. VideoToolbox gives no per-frame quantizer through the API the host uses, so the pass count is fixed rather than stopping at a quantizer threshold |
@@ -1913,7 +1913,7 @@ Built (30 November 2026, `phase-5`). What each item became:
 | Long-term reference | Dropped for v1. The receiver's frame buffer in WebRTC treats a delta frame after a gap as undecodable until a key frame, whatever it references, and the Objective-C encoder interface gets no loss or acknowledgement feedback. Making it work means patching WebRTC's receiver, which the own-build item in Phase 8 would allow. HEVC LTR support on Apple's encoder is also unconfirmed |
 | Audio with mute | System audio from the capture stream, mono Opus on WebRTC's audio track (spike S4's path), on by default; Mac Audio and a mute button on the iPad. The Mac still plays sound on its own speakers |
 | Key frame requests | Wire 1.3 KeyFrameRequest from the iPad when its decoder refuses a frame, at most every 300 ms on both sides, beside the transport's own request |
-| Network profiles | `NetworkProfileTests` run the section 17 profiles against the ladder with a modelled estimate (85 percent of the link, noise growing with loss) for every mode and three seeds; every profile settles on its expected rung and stays there. They run on every pull request and nightly (`.github/workflows/nightly.yml`). `Tools/NetProfiles/netprofile.sh` shapes real traffic with dummynet for manual runs |
+| Network profiles | `NetworkProfileTests` run the section 17 profiles against the ladder with a modelled link and sender (the estimate climbs toward 85 percent of the link but only a little above what is sent; a rung the link cannot carry builds a queue) for every mode and three seeds; every profile settles on its expected rung and stays there, and a still or mostly still screen on a LAN stays at the top. They run on every pull request and nightly (`.github/workflows/nightly.yml`). `Tools/NetProfiles/netprofile.sh` shapes real traffic with dummynet for manual runs |
 | Thermal, Low Power Mode, cellular | `ClientConditions`: serious heat caps at 10 Mbit/s and 30 fps, critical at 5 Mbit/s, Low Power Mode at 30 fps, cellular at 8 Mbit/s, Low Data Mode or Data Saver at 3 Mbit/s and 30 fps; the tightest wins and the overlay says why |
 | Slow connection banner | Shown at rung 1 and below (section 17, poor) |
 | Benchmark | Procedure in `Docs/benchmark.md`. Needs the camera, both devices and RustDesk installed |
@@ -1940,6 +1940,27 @@ Exit criteria:
 1. The manual gesture checklist passes on the device matrix.
 2. Copy and paste work in both directions, including the Command V flow.
 3. A second person completes setup and a 30-minute session using only the setup guide.
+
+Built (30 November 2026, `phase-6`). What each item became:
+
+| Item | What was built |
+| --- | --- |
+| Clipboard | Wire 1.4 ClipboardText and ClipboardAck on the control channel, text up to 1 MB in 48 KB parts. The Mac polls its pasteboard every 500 ms in a session, skips concealed, transient and auto-generated copies, and never echoes back what it received. On the iPad, Command V sends the iPad's copy first only if the pasteboard changed since the last sync (so an unchanged one is never read and never prompts), then waits up to 150 ms for the acknowledgement. Paste to Mac in the toolbar uses the system paste control. Sharing can be turned off on the Mac |
+| Shortcut remaps | The remap table is editable in Settings: hold a modifier, press a key, and the Mac gets another modifier; Restore Defaults brings back the plan's three |
+| Complete toolbar | Mission Control as a one-tap button; App Exposé, previous and next Space and the existing shortcuts in the ⌘ menu; displays by name with their place and size; a View menu; the quality menu and mute from Phase 5; Paste to Mac |
+| Three-finger gestures | Direct touch's three-finger swipes were already mapped (Phase 2). The Magic Keyboard's three-finger swipes belong to iPadOS and cannot be caught, so the toolbar carries them instead |
+| Scroll direction, pointer speed | Natural Scrolling and Trackpad Mode Pointer Speed (0.5 to 2 times the acceleration curve) in Settings |
+| Display switcher | Displays listed left to right as arranged on the Mac, each with main, left, right, above or below, and its size; Next Display in the menu and as Control-Option-Command-N on the keyboard, which the iPad keeps for itself |
+| Pencil | Click, drag and hover were already in (Phase 2). Pressure experiment: with Apple Pencil Pressure on, Pencil force goes in PointerMove (wire 1.4) and the Mac puts it on dragged events' pressure field. Whether drawing apps use it is the experiment, still to try |
+| Pointer lock | Lock Pointer in the View menu: iPadOS locks the pointer in a full-screen scene and GameController's mouse deltas and buttons go to the Mac as relative movement and clicks at the cursor |
+| Viewports | Fit, Fill and Actual Size in the View menu and Settings; Sharper Scaling uses Catmull-Rom on luma |
+| Match iPad shape | On the Mac, in Settings: for the session, the streamed display switches to the mode closest to the iPad's shape (keeping Retina, refresh rate and size where it can), made for this process only, so macOS restores it if the host stops; the original is also saved and restored at the next launch |
+| Type what I see | In Settings: printable keys go as the text the iPad's layout produced; Command, Control and Fn shortcuts, editing and navigation keys stay keys. Layout tests cover AZERTY, German and Option characters |
+| Settings screens | iPad: Settings from the Macs list and the View menu. Mac: Settings… in the menu, beside the menu's own switches |
+| App lock, privacy cover | A cover hides the app whenever it is not active, so the app switcher never stores a Mac screenshot; Require Face ID asks on launch and after a minute away |
+| Picture in Picture | Experiment, off by default: with it on, frames also feed a sample buffer layer, iPadOS opens Picture in Picture when Farside leaves the foreground, and the session keeps running instead of pausing |
+
+Exit criteria, still to do with people and devices: 1 (the manual gesture checklist), 2 (copy and paste both ways on the devices), 3 (a second person and the setup guide, which Phase 7 writes).
 
 ### Phase 7: Hardening and rollout (weeks 19 to 20)
 

@@ -241,6 +241,12 @@ public struct TransportStats: Sendable, Codable, Equatable {
     public var audioSourceLevel: Double?
     public var audioTargetBitrate: Double?
     public var audioOutboundRaw: [String: String]?
+    /// Video packets sent (outbound-rtp), for loss.
+    public var packetsSent: Double?
+    /// Video packets the receiver reported lost, and the RTCP round trip in seconds
+    /// (remote-inbound-rtp). The sender's view of the link, for the ladder.
+    public var remotePacketsLost: Double?
+    public var remoteRoundTripTime: Double?
 
     public init() {}
 }

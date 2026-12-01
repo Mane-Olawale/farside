@@ -2,6 +2,7 @@ import InputModel
 import MediaCore
 import SessionTransport
 import SwiftUI
+import WireProtocol
 
 /// The session screen (plan section 7): the Mac full screen behind the input-capturing view
 /// controller, a small control pill, the stats overlay, and connection messages.
@@ -120,9 +121,25 @@ private struct ControlPill: View {
                 .accessibilityLabel("Input mode")
                 .accessibilityValue(connection.inputMode == .direct ? "Direct touch" : "Trackpad")
 
+                // The Magic Keyboard's three-finger swipes stay with iPadOS, so the Mac's own
+                // gestures are a tap away here (field notes, plan Phase 6).
+                Button {
+                    keyboard.chord(.leftControl, KeyMap.Usage.upArrow)
+                } label: {
+                    Image(systemName: "rectangle.3.group")
+                }
+                .accessibilityLabel("Mission Control")
+
                 Menu {
-                    ForEach(Self.shortcuts, id: \.name) { shortcut in
-                        Button(shortcut.name) { keyboard.chord(shortcut.modifiers, shortcut.key) }
+                    Section("Gestures") {
+                        ForEach(Self.gestures, id: \.name) { shortcut in
+                            Button(shortcut.name, systemImage: shortcut.symbol) { keyboard.chord(shortcut.modifiers, shortcut.key) }
+                        }
+                    }
+                    Section("Shortcuts") {
+                        ForEach(Self.shortcuts, id: \.name) { shortcut in
+                            Button(shortcut.name) { keyboard.chord(shortcut.modifiers, shortcut.key) }
+                        }
                     }
                 } label: {
                     Image(systemName: "command.square")
@@ -131,23 +148,16 @@ private struct ControlPill: View {
 
                 // Plan section 7, floating toolbar: the display picker, when the Mac has more than one.
                 if connection.displays.count > 1 {
-                    Menu {
-                        ForEach(connection.displays, id: \.id) { display in
-                            Button {
-                                connection.switchDisplay(display.id)
-                            } label: {
-                                if display.id == connection.applied?.displayID {
-                                    Label(display.name, systemImage: "checkmark")
-                                } else {
-                                    Text(display.name)
-                                }
-                            }
-                        }
-                    } label: {
-                        Image(systemName: "display.2")
-                    }
-                    .accessibilityLabel("Display")
+                    DisplayMenu(connection: connection)
                 }
+                ViewMenu(connection: connection)
+                PasteButton(payloadType: String.self) { strings in
+                    guard let text = strings.first else { return }
+                    Task { @MainActor in connection.pasteToMac(text) }
+                }
+                .labelStyle(.iconOnly)
+                .buttonBorderShape(.capsule)
+                .accessibilityLabel("Paste to Mac")
                 QualityMenu(connection: connection)
                 if connection.preferences.audio {
                     Button {
@@ -208,6 +218,21 @@ private struct ControlPill: View {
         let key: UInt32
     }
 
+    struct Gesture {
+        let name: String
+        let symbol: String
+        let modifiers: ModifierSet
+        let key: UInt32
+    }
+
+    /// The Mac's trackpad gestures, as the shortcuts macOS gives them (plan section 9).
+    static let gestures = [
+        Gesture(name: "Mission Control", symbol: "rectangle.3.group", modifiers: .leftControl, key: KeyMap.Usage.upArrow),
+        Gesture(name: "App Exposé", symbol: "rectangle.stack", modifiers: .leftControl, key: KeyMap.Usage.downArrow),
+        Gesture(name: "Previous Space", symbol: "arrow.left.square", modifiers: .leftControl, key: KeyMap.Usage.leftArrow),
+        Gesture(name: "Next Space", symbol: "arrow.right.square", modifiers: .leftControl, key: KeyMap.Usage.rightArrow),
+    ]
+
     /// Plan section 7 and 9: what iPadOS keeps for itself, sent from the menu instead.
     static let shortcuts = [
         Shortcut(name: "Mission Control", modifiers: .leftControl, key: KeyMap.Usage.upArrow),
@@ -240,6 +265,88 @@ private struct ModifierButton: View {
         }
         .accessibilityLabel(name)
         .accessibilityValue(locked ? "Locked" : sticky ? "On for the next key" : "Off")
+    }
+}
+
+/// The Mac's displays by name, with where each sits and its size, and the next-display shortcut
+/// (plan section 10; Phase 6).
+private struct DisplayMenu: View {
+    let connection: ConnectionModel
+
+    var body: some View {
+        Menu {
+            ForEach(Self.arranged(connection.displays), id: \.id) { display in
+                Button {
+                    connection.switchDisplay(display.id)
+                } label: {
+                    Label {
+                        Text(display.name)
+                        Text(Self.detail(display, among: connection.displays))
+                    } icon: {
+                        Image(systemName: display.id == connection.applied?.displayID ? "checkmark" : (display.builtIn ? "laptopcomputer" : "display"))
+                    }
+                }
+            }
+            Divider()
+            Button("Next Display  ⌃⌥⌘N", systemImage: "arrow.right.circle") { connection.nextDisplay() }
+        } label: {
+            Image(systemName: "display.2")
+        }
+        .accessibilityLabel("Display")
+    }
+
+    /// Left to right, then top to bottom, as in the Mac's Displays settings.
+    static func arranged(_ displays: [Farside_V1_Display]) -> [Farside_V1_Display] {
+        displays.sorted { ($0.originX, $0.originY) < ($1.originX, $1.originY) }
+    }
+
+    static func detail(_ display: Farside_V1_Display, among all: [Farside_V1_Display]) -> String {
+        var parts: [String] = []
+        if display.main { parts.append("main") }
+        if let main = all.first(where: \.main), !display.main {
+            if display.originX + display.pointWidth <= main.originX { parts.append("left") }
+            else if display.originX >= main.originX + main.pointWidth { parts.append("right") }
+            else if display.originY + display.pointHeight <= main.originY { parts.append("above") }
+            else if display.originY >= main.originY + main.pointHeight { parts.append("below") }
+        }
+        parts.append("\(display.pixelWidth)×\(display.pixelHeight)")
+        return parts.joined(separator: ", ")
+    }
+}
+
+/// How the picture sits on the iPad and pointer lock (plan section 7, viewport; section 9).
+private struct ViewMenu: View {
+    let connection: ConnectionModel
+    @State private var showingSettings = false
+
+    var body: some View {
+        let settings = connection.settings
+        Menu {
+            Picker("View", selection: Binding(get: { settings.viewportMode }, set: {
+                settings.viewportMode = $0
+                connection.settingsChanged()
+            })) {
+                Label("Fit", systemImage: "arrow.down.right.and.arrow.up.left").tag(Viewport.Mode.fit)
+                Label("Fill", systemImage: "arrow.up.left.and.arrow.down.right").tag(Viewport.Mode.fill)
+                Label("Actual Size", systemImage: "1.magnifyingglass").tag(Viewport.Mode.actualSize)
+            }
+            Toggle("Sharper Scaling", isOn: Binding(get: { settings.sharperScaling }, set: {
+                settings.sharperScaling = $0
+                connection.settingsChanged()
+            }))
+            Toggle("Lock Pointer", isOn: Binding(get: { connection.pointerLocked }, set: { connection.pointerLocked = $0 }))
+            Divider()
+            Button("Settings…", systemImage: "gear") { showingSettings = true }
+        } label: {
+            Image(systemName: "rectangle.dashed")
+        }
+        .accessibilityLabel("View")
+        .sheet(isPresented: $showingSettings) {
+            SettingsView(settings: .shared, stream: .shared) {
+                connection.settingsChanged()
+                connection.preferencesChanged()
+            }
+        }
     }
 }
 

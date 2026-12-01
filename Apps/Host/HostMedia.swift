@@ -39,6 +39,7 @@ final class HostMedia: HostSessionDelegate, @unchecked Sendable {
     // Stream quality (plan section 8, Phase 5). Guarded by `lock`.
     private var ladder: AdaptationLadder?
     private var ladderKey: String?
+    private var congestion = CongestionDetector()
     /// The codec the transport negotiated, from its stats. HEVC until known.
     private var negotiated: VideoCodec = .hevc
     private var refinement = StaticRefinement()
@@ -83,6 +84,7 @@ final class HostMedia: HostSessionDelegate, @unchecked Sendable {
             ? PixelSize(width: Int(request.width), height: Int(request.height))
             : PixelSize(width: Int(client.capabilities.maxWidth), height: Int(client.capabilities.maxHeight))
         let full = StreamSizing.size(display: display.pixels, fit: fit)
+        if fit.width > 0, fit.height > 0 { lock.withLock { requestedAspect = Double(fit.width) / Double(fit.height) } }
         // The adaptation ladder's point (plan section 8): rung 5 is the full size, and lower
         // rungs shrink its long edge. Its frame rate never exceeds what the iPad asked for.
         let mode = Self.mode(request.quality)
@@ -96,6 +98,7 @@ final class HostMedia: HostSessionDelegate, @unchecked Sendable {
             } else {
                 ladder = AdaptationLadder(topLongEdge: full.longEdge, codec: negotiated, mode: mode, limits: limits)
                 ladderKey = key
+                congestion = CongestionDetector()
             }
             return ladder!.current
         }
@@ -235,6 +238,17 @@ final class HostMedia: HostSessionDelegate, @unchecked Sendable {
         input.handle(body, seq: seq)
     }
 
+    /// Clipboard messages go to the Mac's clipboard handler (plan section 10).
+    var onClipboard: (@Sendable (Envelope.OneOf_Body) -> Void)? {
+        get { lock.withLock { clipboardHandler } }
+        set { lock.withLock { clipboardHandler = newValue } }
+    }
+    private var clipboardHandler: (@Sendable (Envelope.OneOf_Body) -> Void)?
+
+    func hostSessionClipboard(_ body: Envelope.OneOf_Body) {
+        onClipboard?(body)
+    }
+
     /// At most one key frame every 300 ms on the iPad's request (plan section 8, key frame policy).
     func hostSessionKeyFrameRequested() {
         let now = ContinuousClock.now
@@ -255,6 +269,10 @@ final class HostMedia: HostSessionDelegate, @unchecked Sendable {
         default: .balanced
         }
     }
+
+    /// The iPad's screen shape from its last request, width over height, for match iPad shape.
+    var clientAspect: Double? { lock.withLock { requestedAspect } }
+    private var requestedAspect: Double?
 
     /// The ladder's current point, for the sender's limits.
     var currentPoint: LadderPoint? { lock.withLock { ladder?.current } }
@@ -277,8 +295,12 @@ final class HostMedia: HostSessionDelegate, @unchecked Sendable {
     /// and whether the ladder moved, in which case the session applies the stream again.
     func qualityTick(stats: TransportStats, counters: EncoderCounters, at time: Double) -> (report: Farside_V1_StatsReport, moved: Bool) {
         let codec: VideoCodec? = stats.codec.map { $0.uppercased().contains("H264") ? .h264 : .hevc }
-        // The bandwidth estimate. Before the first estimate, treat the ceiling as available.
+        // The bandwidth estimate, for stepping up and for the stats overlay. Stepping down waits
+        // for loss or queueing delay: a still desktop keeps the estimate low on any network.
         let estimateKbps = (stats.availableOutgoingBitrate ?? stats.targetBitrate).map { $0 / 1000 }
+        let senderCounters = SenderCounters(bytesSent: stats.bytesSent, packetsSent: stats.packetsSent,
+                                            packetsLost: stats.remotePacketsLost,
+                                            roundTrip: stats.remoteRoundTripTime ?? stats.roundTripTime)
         // Pressure: the encoder could not keep up and the gate dropped a quarter of the frames.
         let pressured = counters.frames >= 10 && counters.droppedAtGate * 4 >= counters.frames
         return lock.withLock {
@@ -287,9 +309,15 @@ final class HostMedia: HostSessionDelegate, @unchecked Sendable {
                 log.info("negotiated \(codec.rawValue, privacy: .public)")
             }
             var moved = false
+            congestion.add(senderCounters, at: time)
             if var ladder, let estimateKbps {
-                if let point = ladder.update(estimateKbps: estimateKbps, pressured: pressured, at: time) {
-                    log.info("ladder: \(point.description, privacy: .public) at \(Int(estimateKbps)) kbps\(pressured ? ", pressured" : "", privacy: .public)")
+                let sample = congestion.sample(estimateKbps: estimateKbps, pressured: pressured)
+                if let point = ladder.update(sample, at: time) {
+                    let why = [pressured ? "pressured" : nil,
+                               congestion.lossFraction >= CongestionDetector.lossThreshold ? "loss \(Int(congestion.lossFraction * 100))%" : nil,
+                               congestion.queueingDelay >= CongestionDetector.queueingThreshold ? "queueing \(Int(congestion.queueingDelay * 1000)) ms" : nil]
+                        .compactMap { $0 }.joined(separator: ", ")
+                    log.info("ladder: \(point.description, privacy: .public) at \(Int(estimateKbps)) kbps, sending \(Int(sample.sendingKbps ?? 0)) kbps\(why.isEmpty ? "" : ", " + why, privacy: .public)")
                     moved = true
                 }
                 self.ladder = ladder

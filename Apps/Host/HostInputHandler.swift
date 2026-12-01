@@ -88,8 +88,10 @@ final class HostInputHandler: @unchecked Sendable {
 
     func handle(_ body: Envelope.OneOf_Body, seq: UInt32) {
         guard let event = Self.event(from: body, seq: seq) else { return }
+        let pressure: Double? = if case .pointerMove(let m) = body { Double(m.pressure) } else { nil }
         queue.async { [self] in
             guard hasAccess() else { return }
+            if let pressure { injector?.pressure = pressure }
             let events = replayer.handle(event, at: now())
             post(events)
             if let seq = replayer.lastPointerSeq { lastSeq.store(seq, ordering: .relaxed) }

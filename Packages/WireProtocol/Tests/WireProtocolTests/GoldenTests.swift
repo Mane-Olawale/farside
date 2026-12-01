@@ -14,11 +14,30 @@ import Testing
 /// Never rewrite a folder for a version that has shipped.
 @Suite struct GoldenTests {
     /// The folder `FARSIDE_WRITE_GOLDEN` writes.
-    static let currentVersion = "v1_3"
+    static let currentVersion = "v1_4"
 
     static let fixtures: [(version: String, name: String, envelope: Envelope)] =
         v1.map { ("v1", $0.name, $0.envelope) } + v1_1.map { ("v1_1", $0.name, $0.envelope) }
         + v1_2.map { ("v1_2", $0.name, $0.envelope) } + v1_3.map { ("v1_3", $0.name, $0.envelope) }
+        + v1_4.map { ("v1_4", $0.name, $0.envelope) }
+
+    /// 1.4: clipboard and Pencil pressure (Phase 6).
+    static let v1_4: [(name: String, envelope: Envelope)] = [
+        ("clipboard_text", Envelope(seq: 40, sentAtMicroseconds: 40_000_040, body: .clipboardText(.with {
+            $0.id = 77
+            $0.text = "Copied on the Mac"
+            $0.part = 0
+            $0.parts = 1
+        }))),
+        ("clipboard_ack", Envelope(seq: 41, sentAtMicroseconds: 41_000_041, body: .clipboardAck(.with { $0.id = 77 }))),
+        ("pointer_move_pressure", Envelope(seq: 42, sentAtMicroseconds: 42_000_042, body: .pointerMove(.with {
+            $0.displayID = 3
+            $0.x = 0.5
+            $0.y = 0.25
+            $0.buttons = 1
+            $0.pressure = 0.625
+        }))),
+    ]
 
     /// 1.3: stream quality (Phase 5).
     static let v1_3: [(name: String, envelope: Envelope)] = [
