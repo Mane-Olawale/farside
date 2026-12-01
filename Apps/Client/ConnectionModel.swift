@@ -107,6 +107,8 @@ final class ConnectionModel: Identifiable {
     @ObservationIgnored private let conditions = DeviceConditionsMonitor()
     @ObservationIgnored private let frameAges = FrameAgeTracker()
     @ObservationIgnored private var playout: AudioPlayout?
+    /// The Picture in Picture experiment, when on in Settings.
+    @ObservationIgnored private var pip: PictureInPicture?
 
     /// What the next request carries.
     var options: StreamOptions {
@@ -213,7 +215,47 @@ final class ConnectionModel: Identifiable {
     /// Runs on the main thread when the Mac applies a new stream configuration.
     @ObservationIgnored var onAppliedChange: (() -> Void)?
     /// Keys, modifiers and text for this session.
-    @ObservationIgnored private(set) lazy var keyboard = KeyboardModel { [weak self] body in self?.sendInput(body) }
+    @ObservationIgnored private(set) lazy var keyboard: KeyboardModel = {
+        let keyboard = KeyboardModel { [weak self] body in self?.sendInput(body) }
+        keyboard.beforePaste = { [weak self] then in
+            guard let self, let clipboard = self.clipboard else { return then() }
+            clipboard.beforePaste(then: then)
+        }
+        // Control-Option-Command-N: the next display (plan section 10; Phase 6).
+        keyboard.localShortcut = { [weak self] usage, modifiers in
+            guard usage == 0x11, modifiers.contains(.leftControl) || modifiers.contains(.rightControl),
+                  !modifiers.isDisjoint(with: .option), !modifiers.isDisjoint(with: .command) else { return false }
+            self?.nextDisplay()
+            return true
+        }
+        return keyboard
+    }()
+    @ObservationIgnored let settings = ClientSettings.shared
+    /// The clipboard for this session (plan section 10). Exists while streaming.
+    @ObservationIgnored private var clipboard: ClientClipboard?
+    /// Pointer lock (plan section 9, hardware pointer): relative movement for apps that grab the
+    /// mouse. Full screen only.
+    var pointerLocked = false {
+        didSet { if oldValue != pointerLocked { onPointerLockChange?() } }
+    }
+    @ObservationIgnored var onPointerLockChange: (() -> Void)?
+
+    /// Settings changed: the keyboard and the session view pick them up.
+    func settingsChanged() {
+        keyboard.typeWhatISee = settings.typeWhatISee
+        keyboard.setRemaps(settings.remaps)
+        onAppliedChange?()
+    }
+
+    func clipboardMessage(_ body: Envelope.OneOf_Body) {
+        clipboard?.received(body)
+    }
+
+    /// The Paste to Mac button: the text goes to the Mac's clipboard, then Command V.
+    func pasteToMac(_ text: String) {
+        guard let clipboard else { return }
+        clipboard.paste(text) { [weak self] in self?.keyboard.chord(.leftCommand, KeyboardModel.vUsage) }
+    }
 
     /// The video surface. Lives as long as this connection.
     @ObservationIgnored let surface = VideoSurfaceView()
@@ -324,11 +366,20 @@ final class ConnectionModel: Identifiable {
         playout?.setMuted(preferences.muted)
         self.playout = playout
         let keyFrames = KeyFrameAsker { [weak session] in session?.requestKeyFrame() }
+        if settings.pictureInPicture, PictureInPicture.isSupported, pip == nil {
+            let pip = PictureInPicture()
+            pip.view.frame = surface.bounds
+            pip.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            surface.addSubview(pip.view)
+            self.pip = pip
+        }
+        let pipFeed = pip?.feed
         let transport = WebRTCTransport(
             role: .client, configuration: configuration,
             audio: playout.map { .receive($0) } ?? .none,
             makeDecoder: { _ in AskingDecoder(VideoDecoder(), onFailure: keyFrames.ask) },
             handlers: session.transportHandlers(frame: { pixels, rtp in
+                pipFeed?.enqueue(pixels)
                 presenter.enqueue(pixels) { _, times in
                     if firstFrame.pending { firstFrame.presented(times) }
                     frameAges.presented(rtp: rtp, presentedSeconds: times.presentedSeconds)
@@ -359,6 +410,9 @@ final class ConnectionModel: Identifiable {
 
     func disconnect() {
         conditions.stop()
+        pip?.stop()
+        pip?.view.removeFromSuperview()
+        pip = nil
         closedByUser = true
         retryTask?.cancel()
         reconnecting = false
@@ -371,6 +425,8 @@ final class ConnectionModel: Identifiable {
     /// The app left the foreground (plan section 7, app lifecycle): the session pauses, so the
     /// Mac stops capture and releases held input, and resumes on return.
     func appBackgrounded() {
+        // The Picture in Picture experiment keeps the session running in its small window.
+        if pip != nil, state == .streaming { return }
         inForeground = false
         // A reconnect in progress stops here and starts again on return. Clearing the flag
         // matters: left set, the return would see a reconnect "running" and never start one.
@@ -471,6 +527,12 @@ final class ConnectionModel: Identifiable {
         if state == .streaming {
             everStreamed = true
             reconnecting = false
+            if clipboard == nil {
+                clipboard = ClientClipboard { [weak self] body in self?.session?.sendClipboard(body) }
+            }
+            settingsChanged()
+        } else if !state.isActive {
+            clipboard = nil
         }
         if case .ended(let reason) = state {
             log.info("ended: \(reason.rawValue, privacy: .public)")
@@ -687,6 +749,10 @@ private final class ClientLink: ClientSessionDelegate, @unchecked Sendable {
 
     func clientSessionClockOffset(_ microseconds: Int64) {
         frameAges.setOffset(microseconds)
+    }
+
+    func clientSessionClipboard(_ body: Envelope.OneOf_Body) {
+        Task { @MainActor [weak model] in model?.clipboardMessage(body) }
     }
 
     func clientSessionApplied(_ applied: Farside_V1_StreamConfigApplied) {

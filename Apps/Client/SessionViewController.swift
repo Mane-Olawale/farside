@@ -1,5 +1,6 @@
 import ClientInput
 import ClientVideo
+import GameController
 import InputModel
 import QuartzCore
 import SessionTransport
@@ -33,6 +34,8 @@ final class SessionViewController: UIViewController, UIPointerInteractionDelegat
     private var clicks = ClickCounter()
     /// The trackpad or mouse button held, by the indirect touch that pressed it.
     private var pointerButton: (touch: ObjectIdentifier, button: GestureAction.Button, clicks: Int)?
+    /// Pencil force for the next pointer move, 0 to 1, when the pressure experiment is on.
+    private var pendingPressure: Float = 0
     private var trackpadMomentum = ScrollMomentum()
     private var lastTrackpadTranslation = CGPoint.zero
     private var lastWheelTranslation = CGPoint.zero
@@ -76,11 +79,50 @@ final class SessionViewController: UIViewController, UIPointerInteractionDelegat
             DispatchQueue.main.async { self?.updateScene() }
         }
         connection.onAppliedChange = { [weak self] in self?.syncViewport() }
+        connection.onPointerLockChange = { [weak self] in self?.updatePointerLock() }
         connection.keyboard.onSoftwareKeyboardChange = { [weak self] shown in
             (self?.view as? TouchView)?.setSoftwareKeyboard(shown)
         }
         NotificationCenter.default.addObserver(self, selector: #selector(resignActive),
                                                name: UIApplication.willResignActiveNotification, object: nil)
+    }
+
+    // MARK: Pointer lock (plan section 9, hardware pointer)
+
+    override var prefersPointerLocked: Bool { connection.pointerLocked && connection.state == .streaming }
+
+    /// Applies the toolbar's pointer lock: iPadOS grants it only to a full-screen scene. While
+    /// locked, the mouse's movement goes to the Mac as relative deltas and its buttons press at
+    /// the cursor.
+    func updatePointerLock() {
+        setNeedsUpdateOfPrefersPointerLocked()
+        let mouse = GCMouse.current?.mouseInput
+        guard prefersPointerLocked, let mouse else {
+            mouse?.mouseMovedHandler = nil
+            mouse?.leftButton.pressedChangedHandler = nil
+            mouse?.rightButton?.pressedChangedHandler = nil
+            return
+        }
+        mouse.mouseMovedHandler = { [weak self] _, dx, dy in
+            DispatchQueue.main.async {
+                guard let self, self.isLocked else { return }
+                // GameController's y points up; the Mac's down.
+                self.connection.sendInput(.pointerDelta(.with { $0.dx = dx; $0.dy = -dy }))
+            }
+        }
+        mouse.leftButton.pressedChangedHandler = { [weak self] _, _, pressed in
+            DispatchQueue.main.async { self?.lockedButton(.left, down: pressed) }
+        }
+        mouse.rightButton?.pressedChangedHandler = { [weak self] _, _, pressed in
+            DispatchQueue.main.async { self?.lockedButton(.right, down: pressed) }
+        }
+    }
+
+    private var isLocked: Bool { view.window?.windowScene?.pointerLockState?.isLocked == true }
+
+    private func lockedButton(_ button: GestureAction.Button, down: Bool) {
+        guard isLocked else { return }
+        perform([.cursorButton(button, down: down, clickCount: 1)])
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -113,15 +155,15 @@ final class SessionViewController: UIViewController, UIPointerInteractionDelegat
         let scale = view.window?.screen.nativeScale ?? view.traitCollection.displayScale
         guard let applied = connection.applied else { return }
         let key = "\(applied.width)x\(applied.height)@\(applied.displayID)"
-        if key != appliedKey || viewport.viewSize != size {
+        if key != appliedKey || viewport.viewSize != size || viewport.mode != connection.settings.viewportMode {
             let content = applied.hasContentRect && applied.contentRect.width > 0
                 ? Rect2(Double(applied.contentRect.x), Double(applied.contentRect.y),
                         Double(applied.contentRect.width), Double(applied.contentRect.height))
                 : nil
-            let keepZoom = key == appliedKey ? viewport.zoom : 1
+            let keepZoom = key == appliedKey && viewport.mode == connection.settings.viewportMode ? viewport.zoom : 1
             viewport = Viewport(viewSize: size, viewScale: scale,
                                 streamSize: Size2(Double(applied.width), Double(applied.height)),
-                                contentRect: content, mode: viewport.mode)
+                                contentRect: content, mode: connection.settings.viewportMode)
             viewport.setZoom(keepZoom)
             appliedKey = key
         }
@@ -134,7 +176,8 @@ final class SessionViewController: UIViewController, UIPointerInteractionDelegat
         let scale = view.window?.screen.nativeScale ?? view.traitCollection.displayScale
         let frame = viewport.frameInView
         var scene = RenderScene(videoRect: CGRect(x: frame.minX * scale, y: frame.minY * scale,
-                                                  width: frame.size.width * scale, height: frame.size.height * scale))
+                                                  width: frame.size.width * scale, height: frame.size.height * scale),
+                                sharp: connection.settings.sharperScaling)
         if let cursor = connection.cursor?.drawn {
             // View points per Mac point: stream pixels per Mac point, times view points per stream pixel.
             let factor = Double(applied.scale > 0 ? applied.scale : 1) * viewport.scale
@@ -152,9 +195,14 @@ final class SessionViewController: UIViewController, UIPointerInteractionDelegat
         guard connection.state == .streaming else { return }
         // Trackpad and mouse clicks have their own path.
         let pointer = touches.filter { $0.type == .indirectPointer }
-        for touch in pointer { pointerTouch(phase, touch, event: event) }
+        // While the pointer is locked, the mouse's buttons come from GameController instead.
+        if !isLocked { for touch in pointer { pointerTouch(phase, touch, event: event) } }
         let touches = touches.subtracting(pointer)
         guard !touches.isEmpty else { return }
+        if connection.settings.input.pencilPressure,
+           let pencil = touches.first(where: { $0.type == .pencil }), pencil.maximumPossibleForce > 0 {
+            pendingPressure = phase == .ended || phase == .cancelled ? 0 : Float(min(pencil.force / pencil.maximumPossibleForce, 1))
+        }
         let samples = touches.map { touch in
             let p = touch.location(in: view)
             return TouchSample(id: ObjectIdentifier(touch).hashValue, location: Point2(p.x, p.y), isPencil: touch.type == .pencil)
@@ -260,7 +308,7 @@ final class SessionViewController: UIViewController, UIPointerInteractionDelegat
             guard let key = press.key else { continue }
             handled = true
             connection.keyboard.hardware(UInt32(key.keyCode.rawValue), down: down,
-                                         capsLock: key.modifierFlags.contains(.alphaShift))
+                                         capsLock: key.modifierFlags.contains(.alphaShift), characters: key.characters)
         }
         return handled
     }
@@ -301,8 +349,9 @@ final class SessionViewController: UIViewController, UIPointerInteractionDelegat
                     $0.y = Float(position.y)
                 }))
 
-            case let .scroll(dx, dy, phase, momentum):
-                // View points to Mac points.
+            case let .scroll(rawDX, rawDY, phase, momentum):
+                // View points to Mac points, in the person's scroll direction.
+                let (dx, dy) = connection.settings.input.scroll(dx: rawDX, dy: rawDY)
                 let perPoint = Double(applied.scale > 0 ? applied.scale : 1) * viewport.scale
                 connection.sendInput(.scroll(.with {
                     $0.dx = Float(dx / perPoint)
@@ -312,8 +361,10 @@ final class SessionViewController: UIViewController, UIPointerInteractionDelegat
                     $0.continuous = true
                 }))
 
-            case .moveBy(let delta):
-                // Trackpad mode: from where the cursor is now, as far as the finger went.
+            case .moveBy(let raw):
+                // Trackpad mode: from where the cursor is now, as far as the finger went, at the
+                // person's pointer speed.
+                let delta = connection.settings.input.pointer(raw)
                 let base = pendingMove ?? connection.cursor?.drawn?.position ?? Point2(0.5, 0.5)
                 let step = viewport.normalizedDelta(fromView: delta)
                 pendingMove = Point2(min(max(base.x + step.x, 0), 1), min(max(base.y + step.y, 0), 1))
@@ -358,6 +409,7 @@ final class SessionViewController: UIViewController, UIPointerInteractionDelegat
             $0.x = Float(move.x)
             $0.y = Float(move.y)
             $0.buttons = heldButtons.rawValue
+            if pendingPressure > 0 { $0.pressure = pendingPressure }
         })) else { return }
         connection.cursor?.localMove(to: move, seq: seq)
         if viewport.zoom > 1 {

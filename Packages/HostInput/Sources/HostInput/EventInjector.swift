@@ -35,6 +35,9 @@ public final class EventInjector: @unchecked Sendable {
     public private(set) var held = HeldInputs()
     private let source: CGEventSource
     private var lastLocation: CGPoint
+    /// Apple Pencil pressure, 0 to 1, put on dragged events (plan section 9, Phase 6
+    /// experiment). Zero leaves the event's pressure alone. Set on the posting queue.
+    public var pressure: Double = 0
     /// The user-activity assertion, reused for every declaration and released with the session.
     private var activityAssertion: IOPMAssertionID = 0
 
@@ -70,9 +73,13 @@ public final class EventInjector: @unchecked Sendable {
         case .some: (type, button) = (.otherMouseDragged, .center)
         case nil: (type, button) = (.mouseMoved, .left)
         }
+        let pressure = self.pressure
         post(CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: button)) { event in
             if let other = drag, other.number > 1 {
                 event.setIntegerValueField(.mouseEventButtonNumber, value: Int64(other.number))
+            }
+            if drag != nil, pressure > 0 {
+                event.setDoubleValueField(.mouseEventPressure, value: min(pressure, 1))
             }
         }
         lastLocation = point

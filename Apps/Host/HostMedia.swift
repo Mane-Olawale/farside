@@ -83,6 +83,7 @@ final class HostMedia: HostSessionDelegate, @unchecked Sendable {
             ? PixelSize(width: Int(request.width), height: Int(request.height))
             : PixelSize(width: Int(client.capabilities.maxWidth), height: Int(client.capabilities.maxHeight))
         let full = StreamSizing.size(display: display.pixels, fit: fit)
+        if fit.width > 0, fit.height > 0 { lock.withLock { requestedAspect = Double(fit.width) / Double(fit.height) } }
         // The adaptation ladder's point (plan section 8): rung 5 is the full size, and lower
         // rungs shrink its long edge. Its frame rate never exceeds what the iPad asked for.
         let mode = Self.mode(request.quality)
@@ -235,6 +236,17 @@ final class HostMedia: HostSessionDelegate, @unchecked Sendable {
         input.handle(body, seq: seq)
     }
 
+    /// Clipboard messages go to the Mac's clipboard handler (plan section 10).
+    var onClipboard: (@Sendable (Envelope.OneOf_Body) -> Void)? {
+        get { lock.withLock { clipboardHandler } }
+        set { lock.withLock { clipboardHandler = newValue } }
+    }
+    private var clipboardHandler: (@Sendable (Envelope.OneOf_Body) -> Void)?
+
+    func hostSessionClipboard(_ body: Envelope.OneOf_Body) {
+        onClipboard?(body)
+    }
+
     /// At most one key frame every 300 ms on the iPad's request (plan section 8, key frame policy).
     func hostSessionKeyFrameRequested() {
         let now = ContinuousClock.now
@@ -255,6 +267,10 @@ final class HostMedia: HostSessionDelegate, @unchecked Sendable {
         default: .balanced
         }
     }
+
+    /// The iPad's screen shape from its last request, width over height, for match iPad shape.
+    var clientAspect: Double? { lock.withLock { requestedAspect } }
+    private var requestedAspect: Double?
 
     /// The ladder's current point, for the sender's limits.
     var currentPoint: LadderPoint? { lock.withLock { ladder?.current } }

@@ -1,9 +1,10 @@
-// Farside wire protocol, version 1.3 (plan sections 9, 10, 11 and 21 C).
+// Farside wire protocol, version 1.4 (plan sections 9, 10, 11 and 21 C).
 //
 // 1.0: handshake, stream config, displays, ping, bye.
 // 1.1: input (30s) and cursor (40s) messages, Phase 2.
 // 1.2: pause, resume and notices, Phase 4.
 // 1.3: stream quality, Phase 5: clock map, stats report, key frame request, limits and rung.
+// 1.4: comfort, Phase 6: clipboard (50s) and Pencil pressure on pointer moves.
 //
 // Every data channel message is exactly one Envelope. The channel keeps message boundaries,
 // so there is no length prefix.
@@ -55,6 +56,10 @@ message Envelope {
     CursorShape cursor_shape = 40;        // `control` channel
     CursorState cursor_state = 41;        // `control` channel
     CursorPosition cursor_position = 42;  // `cursor` channel
+
+    // clipboard, both ways, `control` channel (plan section 10). 1.4.
+    ClipboardText clipboard_text = 50;
+    ClipboardAck clipboard_ack = 51;
   }
 }
 
@@ -273,6 +278,7 @@ message PointerMove {
   float x = 2;        // 0...1 across the display.
   float y = 3;        // 0...1 down the display.
   uint32 buttons = 4;  // Held buttons, bit set (see MouseButton).
+  float pressure = 5;  // 1.4: Apple Pencil force, 0 to 1. Zero means no pressure data.
 }
 
 // Relative movement, for pointer lock and trackpad mode.
@@ -369,4 +375,22 @@ message CursorPosition {
   float x = 2;  // 0...1 across the display.
   float y = 3;
   uint32 last_input_seq = 4;  // Envelope seq of the newest PointerMove the Mac had posted.
+}
+
+// MARK: Clipboard (plan section 10). 1.4.
+//
+// Text only, at most 1 MB, and only on the end-to-end encrypted control channel. Each side
+// remembers a hash of what it received, so a synced value never echoes back.
+
+message ClipboardText {
+  uint64 id = 1;      // Echoed in the acknowledgement. The same for every part.
+  string text = 2;    // This part's text. Parts split on character boundaries.
+  uint32 part = 3;    // 0-based.
+  uint32 parts = 4;   // Text over 48 KB travels in parts, to stay under the envelope limit.
+}
+
+// The receiving side wrote the text to its pasteboard. The iPad waits for this, up to 150 ms,
+// before it forwards Command V.
+message ClipboardAck {
+  uint64 id = 1;
 }

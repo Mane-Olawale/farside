@@ -6,16 +6,27 @@ import SwiftUI
 @main
 struct FarsideApp: App {
     @State private var devices = DeviceListModel()
+    @State private var lock = AppLock()
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
             DevicesView(model: devices)
-                .onAppear { devices.start() }
+                .onAppear {
+                    devices.start()
+                    lock.unlock()
+                }
                 .onChange(of: scenePhase) { _, phase in
+                    lock.phaseChanged(phase)
                     // Plan section 7, app lifecycle: pause in the background, resume on return.
                     if phase == .background { devices.connection?.appBackgrounded() }
                     if phase == .active { devices.connection?.appForegrounded() }
+                }
+                // Plan section 7, privacy on the device: no Mac screenshot in the app switcher.
+                .overlay {
+                    if lock.covered || lock.locked {
+                        PrivacyCover(locked: lock.locked) { lock.unlock() }
+                    }
                 }
         }
     }
@@ -29,6 +40,7 @@ struct DevicesView: View {
     @State private var choosingMacFor: DiscoveredHost?
     @State private var pairing = false
     @State private var notice: String?
+    @State private var showingSettings = false
 
     var body: some View {
         NavigationStack {
@@ -48,7 +60,11 @@ struct DevicesView: View {
                     Button("Connect by Address…") { askingForAddress = true }
                         .disabled(model.pairedHosts.isEmpty)
                     Button("Pair a Mac…", systemImage: "qrcode.viewfinder") { pairing = true }
+                    Button("Settings", systemImage: "gear") { showingSettings = true }
                 }
+            }
+            .sheet(isPresented: $showingSettings) {
+                SettingsView(settings: .shared, stream: .shared)
             }
             // Plan section 12: a typed host name or IP, for VPNs such as Tailscale.
             .alert("Connect by Address", isPresented: $askingForAddress) {

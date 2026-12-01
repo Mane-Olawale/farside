@@ -8,12 +8,13 @@
 // For information on using the generated types, please see the documentation:
 //   https://github.com/apple/swift-protobuf/
 
-// Farside wire protocol, version 1.3 (plan sections 9, 10, 11 and 21 C).
+// Farside wire protocol, version 1.4 (plan sections 9, 10, 11 and 21 C).
 //
 // 1.0: handshake, stream config, displays, ping, bye.
 // 1.1: input (30s) and cursor (40s) messages, Phase 2.
 // 1.2: pause, resume and notices, Phase 4.
 // 1.3: stream quality, Phase 5: clock map, stats report, key frame request, limits and rung.
+// 1.4: comfort, Phase 6: clipboard (50s) and Pencil pressure on pointer moves.
 //
 // Every data channel message is exactly one Envelope. The channel keeps message boundaries,
 // so there is no length prefix.
@@ -639,6 +640,23 @@ public nonisolated struct Farside_V1_Envelope: Sendable {
     set {body = .cursorPosition(newValue)}
   }
 
+  /// clipboard, both ways, `control` channel (plan section 10). 1.4.
+  public var clipboardText: Farside_V1_ClipboardText {
+    get {
+      if case .clipboardText(let v)? = body {return v}
+      return Farside_V1_ClipboardText()
+    }
+    set {body = .clipboardText(newValue)}
+  }
+
+  public var clipboardAck: Farside_V1_ClipboardAck {
+    get {
+      if case .clipboardAck(let v)? = body {return v}
+      return Farside_V1_ClipboardAck()
+    }
+    set {body = .clipboardAck(newValue)}
+  }
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public nonisolated enum OneOf_Body: Equatable, Sendable {
@@ -680,6 +698,9 @@ public nonisolated struct Farside_V1_Envelope: Sendable {
     case cursorState(Farside_V1_CursorState)
     /// `cursor` channel
     case cursorPosition(Farside_V1_CursorPosition)
+    /// clipboard, both ways, `control` channel (plan section 10). 1.4.
+    case clipboardText(Farside_V1_ClipboardText)
+    case clipboardAck(Farside_V1_ClipboardAck)
 
   }
 
@@ -1171,6 +1192,9 @@ public nonisolated struct Farside_V1_PointerMove: Sendable {
   /// Held buttons, bit set (see MouseButton).
   public var buttons: UInt32 = 0
 
+  /// 1.4: Apple Pencil force, 0 to 1. Zero means no pressure data.
+  public var pressure: Float = 0
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -1355,6 +1379,42 @@ public nonisolated struct Farside_V1_CursorPosition: Sendable {
   public init() {}
 }
 
+public nonisolated struct Farside_V1_ClipboardText: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Echoed in the acknowledgement. The same for every part.
+  public var id: UInt64 = 0
+
+  /// This part's text. Parts split on character boundaries.
+  public var text: String = String()
+
+  /// 0-based.
+  public var part: UInt32 = 0
+
+  /// Text over 48 KB travels in parts, to stay under the envelope limit.
+  public var parts: UInt32 = 0
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// The receiving side wrote the text to its pasteboard. The iPad waits for this, up to 150 ms,
+/// before it forwards Command V.
+public nonisolated struct Farside_V1_ClipboardAck: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var id: UInt64 = 0
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
 // MARK: - Code below here is support for the SwiftProtobuf runtime.
 
 fileprivate nonisolated let _protobuf_package = "farside.v1"
@@ -1389,7 +1449,7 @@ nonisolated extension Farside_V1_Modifier: SwiftProtobuf._ProtoNameProviding {
 
 nonisolated extension Farside_V1_Envelope: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Envelope"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}seq\0\u{3}sent_at_us\0\u{2}\u{8}hello\0\u{3}hello_ack\0\u{3}stream_config\0\u{3}stream_config_applied\0\u{3}display_list\0\u{1}ping\0\u{1}pong\0\u{1}pause\0\u{1}resume\0\u{3}key_frame_request\0\u{1}notice\0\u{3}clock_map\0\u{3}stats_report\0\u{1}bye\0\u{4}\u{7}pointer_move\0\u{3}pointer_delta\0\u{1}button\0\u{1}scroll\0\u{1}key\0\u{1}text\0\u{3}release_all\0\u{4}\u{2}input_heartbeat\0\u{4}\u{2}cursor_shape\0\u{3}cursor_state\0\u{3}cursor_position\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}seq\0\u{3}sent_at_us\0\u{2}\u{8}hello\0\u{3}hello_ack\0\u{3}stream_config\0\u{3}stream_config_applied\0\u{3}display_list\0\u{1}ping\0\u{1}pong\0\u{1}pause\0\u{1}resume\0\u{3}key_frame_request\0\u{1}notice\0\u{3}clock_map\0\u{3}stats_report\0\u{1}bye\0\u{4}\u{7}pointer_move\0\u{3}pointer_delta\0\u{1}button\0\u{1}scroll\0\u{1}key\0\u{1}text\0\u{3}release_all\0\u{4}\u{2}input_heartbeat\0\u{4}\u{2}cursor_shape\0\u{3}cursor_state\0\u{3}cursor_position\0\u{4}\u{8}clipboard_text\0\u{3}clipboard_ack\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1724,6 +1784,32 @@ nonisolated extension Farside_V1_Envelope: SwiftProtobuf.Message, SwiftProtobuf.
           self.body = .cursorPosition(v)
         }
       }()
+      case 50: try {
+        var v: Farside_V1_ClipboardText?
+        var hadOneofValue = false
+        if let current = self.body {
+          hadOneofValue = true
+          if case .clipboardText(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.body = .clipboardText(v)
+        }
+      }()
+      case 51: try {
+        var v: Farside_V1_ClipboardAck?
+        var hadOneofValue = false
+        if let current = self.body {
+          hadOneofValue = true
+          if case .clipboardAck(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.body = .clipboardAck(v)
+        }
+      }()
       default: break
       }
     }
@@ -1840,6 +1926,14 @@ nonisolated extension Farside_V1_Envelope: SwiftProtobuf.Message, SwiftProtobuf.
     case .cursorPosition?: try {
       guard case .cursorPosition(let v)? = self.body else { preconditionFailure() }
       try visitor.visitSingularMessageField(value: v, fieldNumber: 42)
+    }()
+    case .clipboardText?: try {
+      guard case .clipboardText(let v)? = self.body else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 50)
+    }()
+    case .clipboardAck?: try {
+      guard case .clipboardAck(let v)? = self.body else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 51)
     }()
     case nil: break
     }
@@ -2820,7 +2914,7 @@ nonisolated extension Farside_V1_Bye: SwiftProtobuf.Message, SwiftProtobuf._Mess
 
 nonisolated extension Farside_V1_PointerMove: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".PointerMove"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}display_id\0\u{1}x\0\u{1}y\0\u{1}buttons\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}display_id\0\u{1}x\0\u{1}y\0\u{1}buttons\0\u{1}pressure\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2832,6 +2926,7 @@ nonisolated extension Farside_V1_PointerMove: SwiftProtobuf.Message, SwiftProtob
       case 2: try { try decoder.decodeSingularFloatField(value: &self.x) }()
       case 3: try { try decoder.decodeSingularFloatField(value: &self.y) }()
       case 4: try { try decoder.decodeSingularUInt32Field(value: &self.buttons) }()
+      case 5: try { try decoder.decodeSingularFloatField(value: &self.pressure) }()
       default: break
       }
     }
@@ -2850,6 +2945,9 @@ nonisolated extension Farside_V1_PointerMove: SwiftProtobuf.Message, SwiftProtob
     if self.buttons != 0 {
       try visitor.visitSingularUInt32Field(value: self.buttons, fieldNumber: 4)
     }
+    if self.pressure.bitPattern != 0 {
+      try visitor.visitSingularFloatField(value: self.pressure, fieldNumber: 5)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -2858,6 +2956,7 @@ nonisolated extension Farside_V1_PointerMove: SwiftProtobuf.Message, SwiftProtob
     if lhs.x != rhs.x {return false}
     if lhs.y != rhs.y {return false}
     if lhs.buttons != rhs.buttons {return false}
+    if lhs.pressure != rhs.pressure {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -3246,6 +3345,81 @@ nonisolated extension Farside_V1_CursorPosition: SwiftProtobuf.Message, SwiftPro
     if lhs.x != rhs.x {return false}
     if lhs.y != rhs.y {return false}
     if lhs.lastInputSeq != rhs.lastInputSeq {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Farside_V1_ClipboardText: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".ClipboardText"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}text\0\u{1}part\0\u{1}parts\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularUInt64Field(value: &self.id) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.text) }()
+      case 3: try { try decoder.decodeSingularUInt32Field(value: &self.part) }()
+      case 4: try { try decoder.decodeSingularUInt32Field(value: &self.parts) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if self.id != 0 {
+      try visitor.visitSingularUInt64Field(value: self.id, fieldNumber: 1)
+    }
+    if !self.text.isEmpty {
+      try visitor.visitSingularStringField(value: self.text, fieldNumber: 2)
+    }
+    if self.part != 0 {
+      try visitor.visitSingularUInt32Field(value: self.part, fieldNumber: 3)
+    }
+    if self.parts != 0 {
+      try visitor.visitSingularUInt32Field(value: self.parts, fieldNumber: 4)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Farside_V1_ClipboardText, rhs: Farside_V1_ClipboardText) -> Bool {
+    if lhs.id != rhs.id {return false}
+    if lhs.text != rhs.text {return false}
+    if lhs.part != rhs.part {return false}
+    if lhs.parts != rhs.parts {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Farside_V1_ClipboardAck: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".ClipboardAck"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularUInt64Field(value: &self.id) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if self.id != 0 {
+      try visitor.visitSingularUInt64Field(value: self.id, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Farside_V1_ClipboardAck, rhs: Farside_V1_ClipboardAck) -> Bool {
+    if lhs.id != rhs.id {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

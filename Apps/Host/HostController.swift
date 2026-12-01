@@ -63,6 +63,8 @@ final class HostController {
     @ObservationIgnored private var transport: WebRTCTransport?
     @ObservationIgnored private var media: HostMedia?
     @ObservationIgnored private var cursor: HostCursor?
+    @ObservationIgnored private var clipboard: HostClipboard?
+    @ObservationIgnored private let shape = DisplayShape()
     /// Whether the Mac's screen is locked (plan section 6, lock screen).
     @ObservationIgnored private var screenLocked = HostController.isScreenLockedNow()
     /// Whether this Mac's cursor shape can be read; checked once at launch.
@@ -367,6 +369,17 @@ final class HostController {
                 cursor.start()
                 self.cursor = cursor
             }
+            if state == .streaming, let media, let display = media.streamedDisplayID, let aspect = media.clientAspect {
+                shape.apply(display: CGDirectDisplayID(display), aspect: aspect)
+            }
+            if state == .streaming, clipboard == nil, let session, let media {
+                let clipboard = HostClipboard(session: session)
+                media.onClipboard = { [weak clipboard] body in
+                    Task { @MainActor in clipboard?.received(body) }
+                }
+                clipboard.start()
+                self.clipboard = clipboard
+            }
             if activity == nil {
                 // Keeps App Nap away and the display awake while someone is watching (plan section 6).
                 activity = ProcessInfo.processInfo.beginActivity(
@@ -377,6 +390,9 @@ final class HostController {
             endActivity()
             cursor?.stop()
             cursor = nil
+            clipboard?.stop()
+            clipboard = nil
+            shape.restore()
             media?.use(nil)
             session = nil
             transport = nil
@@ -389,6 +405,9 @@ final class HostController {
             endActivity()
             cursor?.stop()
             cursor = nil
+            clipboard?.stop()
+            clipboard = nil
+            shape.restore()
             log.info("session ended: \(reason.rawValue, privacy: .public)")
         case .ringing, .negotiating:
             break

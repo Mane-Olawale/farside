@@ -47,11 +47,14 @@ public protocol HostSessionDelegate: AnyObject, Sendable {
     func hostSessionInput(_ body: Envelope.OneOf_Body, seq: UInt32)
     /// The iPad could not decode a frame and asks for a key frame (plan section 10).
     func hostSessionKeyFrameRequested()
+    /// Clipboard text or an acknowledgement from the iPad (plan section 10), while streaming.
+    func hostSessionClipboard(_ body: Envelope.OneOf_Body)
 }
 
 extension HostSessionDelegate {
     public func hostSessionInput(_ body: Envelope.OneOf_Body, seq: UInt32) {}
     public func hostSessionKeyFrameRequested() {}
+    public func hostSessionClipboard(_ body: Envelope.OneOf_Body) {}
 }
 
 /// The Mac's side of one session (plan section 11, handshake): waits for Hello, answers with
@@ -159,6 +162,10 @@ public final class HostSession: SessionBase, @unchecked Sendable {
         case .keyFrameRequest:
             guard machine.state == .streaming else { return }
             delegate?.hostSessionKeyFrameRequested()
+
+        case .clipboardText, .clipboardAck:
+            guard machine.state == .streaming else { return }
+            delegate?.hostSessionClipboard(body)
 
         default:
             break
@@ -276,6 +283,8 @@ public protocol ClientSessionDelegate: AnyObject, Sendable {
     func clientSessionReport(_ body: Envelope.OneOf_Body)
     /// The Mac's clock minus this one, in microseconds, after each pong.
     func clientSessionClockOffset(_ microseconds: Int64)
+    /// Clipboard text or an acknowledgement from the Mac (plan section 10), while streaming.
+    func clientSessionClipboard(_ body: Envelope.OneOf_Body)
 }
 
 extension ClientSessionDelegate {
@@ -283,6 +292,7 @@ extension ClientSessionDelegate {
     public func clientSessionNotice(_ notice: Farside_V1_Notice) {}
     public func clientSessionReport(_ body: Envelope.OneOf_Body) {}
     public func clientSessionClockOffset(_ microseconds: Int64) {}
+    public func clientSessionClipboard(_ body: Envelope.OneOf_Body) {}
 }
 
 /// The iPad's side of one session: sends Hello when the control channel opens, then asks for a
@@ -391,6 +401,10 @@ public final class ClientSession: SessionBase, @unchecked Sendable {
         case .clockMap, .statsReport:
             guard machine.state == .streaming else { return }
             delegate?.clientSessionReport(body)
+
+        case .clipboardText, .clipboardAck:
+            guard machine.state == .streaming else { return }
+            delegate?.clientSessionClipboard(body)
 
         case .notice(let notice):
             delegate?.clientSessionNotice(notice)
