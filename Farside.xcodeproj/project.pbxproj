@@ -52,6 +52,7 @@
 		583AE35C8C152B70AE58A209 /* LoopbackOptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20F62F3484ECB5CD40C0340 /* LoopbackOptions.swift */; };
 		598799416F8A861BD1D3E776 /* MediaCore in Frameworks */ = {isa = PBXBuildFile; productRef = 92A22B1287351EC284B5E11E /* MediaCore */; };
 		59E30AFE6681E742DD8B849A /* Telemetry in Frameworks */ = {isa = PBXBuildFile; productRef = 0A365AE11B1723128F0F0704 /* Telemetry */; };
+		5A6B0DF0B34217952C4A8B24 /* PictureInPicture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76EB7E34838CF071D2C81792 /* PictureInPicture.swift */; };
 		6441C6517B83772A155F587D /* HostIdentity.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDA929D4216BC300CADD388F /* HostIdentity.swift */; };
 		671D889CA00755B2A63E31F6 /* HostApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D0997DD3EDAE2468F015B13 /* HostApp.swift */; };
 		67E6FE973622BDD60530BFCE /* S3ViewerApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 156ED8758A27FE94D7140E5B /* S3ViewerApp.swift */; };
@@ -157,6 +158,7 @@
 		6C4A577794B0A5A5DF0730A1 /* LoopbackApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoopbackApp.swift; sourceTree = "<group>"; };
 		6D52CB7F78DE2835A92323BB /* Client.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Client.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		6E2F49D3ABF0192E3902431B /* InputLogger.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = InputLogger.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		76EB7E34838CF071D2C81792 /* PictureInPicture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PictureInPicture.swift; sourceTree = "<group>"; };
 		792198A418C3513F25560AA9 /* Recorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Recorder.swift; sourceTree = "<group>"; };
 		7DB9DCC56EADF521004DD7F7 /* LoopbackPipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoopbackPipeline.swift; sourceTree = "<group>"; };
 		7E9DE2208AA290484667C872 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
@@ -388,6 +390,7 @@
 				A21D5F5E79F14EE223EA7ACC /* FarsideApp.swift */,
 				F9B887DFF55403452F8367AA /* KeyboardModel.swift */,
 				8BE9A95EB3D0E628FD44400E /* PairingSheet.swift */,
+				76EB7E34838CF071D2C81792 /* PictureInPicture.swift */,
 				BD16B6752507F70D5A529064 /* SessionScreen.swift */,
 				395A52FEB6A32EA90B1184C7 /* SessionViewController.swift */,
 				AADD5F9F261552623A9993D8 /* SettingsView.swift */,
@@ -943,6 +946,7 @@
 				23863E09DADA8F4581AC7608 /* FarsideApp.swift in Sources */,
 				02DE0DCC91BDC0C46E9E000C /* KeyboardModel.swift in Sources */,
 				26036AA7E7330C8622A3F96E /* PairingSheet.swift in Sources */,
+				5A6B0DF0B34217952C4A8B24 /* PictureInPicture.swift in Sources */,
 				F83B7E00227A0C5913D25F76 /* SessionScreen.swift in Sources */,
 				E8228E7A86D64DC92B5A7397 /* SessionViewController.swift in Sources */,
 				00C6719B4799EE7FC2725CAD /* SettingsView.swift in Sources */,

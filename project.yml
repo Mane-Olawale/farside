@@ -107,6 +107,9 @@ targets:
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         NSFaceIDUsageDescription: Farside uses Face ID to lock your list of Macs.
+        # Mac audio, and the Picture in Picture experiment, which keeps the session running.
+        UIBackgroundModes:
+          - audio
         # ITSAppUsesNonExemptEncryption is set only after the export compliance check (plan section 18).
   Host:
     type: application
