@@ -106,6 +106,9 @@ final class HostRecorder: HostSessionDelegate, @unchecked Sendable {
     private var keyFrames = 0
     func hostSessionKeyFrameRequested() { lock.withLock { keyFrames += 1 } }
     var keyFrameRequests: Int { lock.withLock { keyFrames } }
+    private var clipboardBodies: [Envelope.OneOf_Body] = []
+    func hostSessionClipboard(_ body: Envelope.OneOf_Body) { lock.withLock { clipboardBodies.append(body) } }
+    var clipboard: [Envelope.OneOf_Body] { lock.withLock { clipboardBodies } }
     func hostSessionStateChanged(_ state: SessionState, client: DeviceInfo?) { lock.withLock { states.append(state) } }
     private(set) var input: [(Envelope.OneOf_Body, UInt32)] = []
     func hostSessionInput(_ body: Envelope.OneOf_Body, seq: UInt32) { lock.withLock { input.append((body, seq)) } }
@@ -140,6 +143,9 @@ final class ClientRecorder: ClientSessionDelegate, @unchecked Sendable {
     func clientSessionClockOffset(_ microseconds: Int64) { lock.withLock { offsets.append(microseconds) } }
     var reports: [Envelope.OneOf_Body] { lock.withLock { reportBodies } }
     var clockOffsets: [Int64] { lock.withLock { offsets } }
+    private var clipboardBodies: [Envelope.OneOf_Body] = []
+    func clientSessionClipboard(_ body: Envelope.OneOf_Body) { lock.withLock { clipboardBodies.append(body) } }
+    var clipboard: [Envelope.OneOf_Body] { lock.withLock { clipboardBodies } }
 
     var snapshot: (states: [SessionState], applied: Farside_V1_StreamConfigApplied?, host: DeviceInfo?, rtts: [Double],
                    notices: [Farside_V1_NoticeCode]) {
@@ -518,5 +524,19 @@ func testIdentity(_ name: String) -> LocalIdentity {
         let p = connect()
         #expect(await eventually(4) { !p.clientRecorder.clockOffsets.isEmpty })
         #expect(abs(p.clientRecorder.clockOffsets.last ?? .max) < 50_000)
+    }
+
+    // MARK: Clipboard (Phase 6)
+
+    @Test func clipboardFlowsBothWaysAndOnlyClipboardIsAccepted() async {
+        let p = connect()
+        #expect(await eventually { p.client.state == .streaming })
+        p.client.sendClipboard(.clipboardText(.with { $0.id = 1; $0.text = "from iPad"; $0.parts = 1 }))
+        p.host.sendClipboard(.clipboardAck(.with { $0.id = 1 }))
+        p.host.sendClipboard(.clipboardText(.with { $0.id = 2; $0.text = "from Mac"; $0.parts = 1 }))
+        // Anything else through this call is refused.
+        p.client.sendClipboard(.releaseAll(.init()))
+        #expect(await eventually { p.hostRecorder.clipboard.count == 1 && p.clientRecorder.clipboard.count == 2 })
+        #expect(p.hostRecorder.inputBodies.isEmpty)
     }
 }

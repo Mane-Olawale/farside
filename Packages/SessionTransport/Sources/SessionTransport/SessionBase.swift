@@ -208,6 +208,15 @@ public class SessionBase: @unchecked Sendable {
         return true
     }
 
+    /// Sends clipboard text or an acknowledgement (plan section 10). Control channel only, and
+    /// only while streaming.
+    public func sendClipboard(_ body: Envelope.OneOf_Body) {
+        switch body {
+        case .clipboardText, .clipboardAck: queue.async { [self] in sendWhileStreaming(body) }
+        default: return
+        }
+    }
+
     /// The next envelope sequence number. Wraps.
     func nextSeq() -> UInt32 { sequence.add(1, ordering: .relaxed).newValue }
 
