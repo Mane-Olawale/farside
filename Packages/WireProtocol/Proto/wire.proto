@@ -1,7 +1,9 @@
-// Farside wire protocol, version 1.1 (plan sections 9, 10, 11 and 21 C).
+// Farside wire protocol, version 1.3 (plan sections 9, 10, 11 and 21 C).
 //
 // 1.0: handshake, stream config, displays, ping, bye.
 // 1.1: input (30s) and cursor (40s) messages, Phase 2.
+// 1.2: pause, resume and notices, Phase 4.
+// 1.3: stream quality, Phase 5: clock map, stats report, key frame request, limits and rung.
 //
 // Every data channel message is exactly one Envelope. The channel keeps message boundaries,
 // so there is no length prefix.
@@ -32,7 +34,10 @@ message Envelope {
     Pong pong = 16;
     Pause pause = 17;    // 1.2
     Resume resume = 18;  // 1.2
+    KeyFrameRequest key_frame_request = 19;  // 1.3
     Notice notice = 20;  // 1.2
+    ClockMap clock_map = 21;      // 1.3
+    StatsReport stats_report = 22;  // 1.3
     Bye bye = 23;
 
     // input, iPad to Mac (reliable `input` channel unless noted)
@@ -135,6 +140,9 @@ message StreamConfig {
   repeated VideoCodec codec_preference = 5;
   QualityPreference quality = 6;
   bool audio = 7;
+  // 1.3: caps from the iPad's conditions (heat, Low Power Mode, cellular, data saver). Zero is no cap.
+  uint32 max_bitrate_kbps = 8;
+  uint32 max_frame_rate = 9;
 }
 
 // A rectangle in stream pixels.
@@ -156,6 +164,8 @@ message StreamConfigApplied {
   bool audio = 7;
   Rect content_rect = 8;  // Where the display sits inside the stream frame.
   float scale = 9;        // Stream pixels per display point.
+  uint32 rung = 10;       // 1.3: the adaptation ladder's rung, 0 to 5 (plan section 8).
+  uint32 max_bitrate_kbps = 11;  // 1.3: the sender's ceiling at this rung.
 }
 
 // One Mac display (plan section 10).
@@ -187,6 +197,32 @@ message Ping {
 message Pong {
   uint64 ping_sender_time_us = 1;  // Echoed from the Ping.
   uint64 receiver_time_us = 2;     // The ponging side's clock when the Ping arrived.
+}
+
+// iPad to Mac: a frame could not be decoded; send a key frame. Backup for the transport's own
+// request (plan section 10, control messages). 1.3.
+message KeyFrameRequest {}
+
+// Mac to iPad, once a second: pairs a video frame's 90 kHz RTP timestamp with the Mac's
+// monotonic clock when it was captured, for frame age (plan section 8). 1.3.
+message ClockMap {
+  uint32 rtp_timestamp = 1;
+  uint64 host_time_us = 2;
+}
+
+// Mac to iPad, once a second: the sending side of the pipeline, for the stats overlay. 1.3.
+message StatsReport {
+  uint32 rung = 1;
+  uint32 frame_rate = 2;
+  uint32 width = 3;
+  uint32 height = 4;
+  VideoCodec codec = 5;
+  uint32 estimate_kbps = 6;       // The transport's bandwidth estimate.
+  uint32 target_kbps = 7;         // What the encoder is asked for.
+  float encode_ms = 8;            // Average over the last second.
+  uint32 frames_sent = 9;         // In the last second.
+  uint32 refinements = 10;        // Static screen refinement passes in the last second.
+  uint32 dropped_at_gate = 11;    // Frames replaced before the encoder took them.
 }
 
 // iPad to Mac: the app left the foreground. The Mac stops capture and releases held input,

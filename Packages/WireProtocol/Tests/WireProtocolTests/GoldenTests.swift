@@ -14,11 +14,48 @@ import Testing
 /// Never rewrite a folder for a version that has shipped.
 @Suite struct GoldenTests {
     /// The folder `FARSIDE_WRITE_GOLDEN` writes.
-    static let currentVersion = "v1_2"
+    static let currentVersion = "v1_3"
 
     static let fixtures: [(version: String, name: String, envelope: Envelope)] =
         v1.map { ("v1", $0.name, $0.envelope) } + v1_1.map { ("v1_1", $0.name, $0.envelope) }
-        + v1_2.map { ("v1_2", $0.name, $0.envelope) }
+        + v1_2.map { ("v1_2", $0.name, $0.envelope) } + v1_3.map { ("v1_3", $0.name, $0.envelope) }
+
+    /// 1.3: stream quality (Phase 5).
+    static let v1_3: [(name: String, envelope: Envelope)] = [
+        ("key_frame_request", Envelope(seq: 30, sentAtMicroseconds: 30_000_030, body: .keyFrameRequest(.init()))),
+        ("clock_map", Envelope(seq: 31, sentAtMicroseconds: 31_000_031, body: .clockMap(.with {
+            $0.rtpTimestamp = 3_000_000_000
+            $0.hostTimeUs = 123_456_789
+        }))),
+        ("stats_report", Envelope(seq: 32, sentAtMicroseconds: 32_000_032, body: .statsReport(.with {
+            $0.rung = 3
+            $0.frameRate = 60
+            $0.width = 1920
+            $0.height = 1440
+            $0.codec = .hevc
+            $0.estimateKbps = 8_500
+            $0.targetKbps = 8_000
+            $0.encodeMs = 6.5
+            $0.framesSent = 58
+            $0.refinements = 3
+            $0.droppedAtGate = 2
+        }))),
+        ("stream_config_limits", Envelope(seq: 33, sentAtMicroseconds: 33_000_033, body: .streamConfig(.with {
+            $0.displayID = 1
+            $0.quality = .sharper
+            $0.maxBitrateKbps = 3_000
+            $0.maxFrameRate = 30
+        }))),
+        ("stream_config_applied_rung", Envelope(seq: 34, sentAtMicroseconds: 34_000_034, body: .streamConfigApplied(.with {
+            $0.displayID = 1
+            $0.width = 1600
+            $0.height = 1200
+            $0.frameRate = 30
+            $0.codec = .h264
+            $0.rung = 2
+            $0.maxBitrateKbps = 5_250
+        }))),
+    ]
 
     /// 1.2: pause, resume and notices (Phase 4).
     static let v1_2: [(name: String, envelope: Envelope)] = [
