@@ -4,6 +4,7 @@ import HostCapture
 import MediaCore
 import os
 import SessionTransport
+import SessionTransportWebRTC
 import WireProtocol
 
 /// The host session's delegate: describes the displays, decides the stream, and runs capture
@@ -32,10 +33,27 @@ final class HostMedia: HostSessionDelegate, @unchecked Sendable {
     private let onProblem: @Sendable (Problem) -> Void
     /// The iPad's input, replayed on this Mac.
     let input: HostInputHandler
+    /// System audio goes here when the iPad asks for audio (plan section 10).
+    let audio: InjectedAudioInput?
 
-    init(input: HostInputHandler, cursorInVideo: Bool, onState: @escaping @Sendable (SessionState, DeviceInfo?) -> Void,
+    // Stream quality (plan section 8, Phase 5). Guarded by `lock`.
+    private var ladder: AdaptationLadder?
+    private var ladderKey: String?
+    /// The codec the transport negotiated, from its stats. HEVC until known.
+    private var negotiated: VideoCodec = .hevc
+    private var refinement = StaticRefinement()
+    private var lastFrame: PixelBufferBox?
+    private var refinements = 0
+    private var latestEncoded: EncodedFrameReport?
+    private var lastKeyFrameRequest: ContinuousClock.Instant?
+    private let refineQueue = DispatchQueue(label: "farside.refine", qos: .userInteractive)
+    private var refineTimer: DispatchSourceTimer?
+
+    init(input: HostInputHandler, cursorInVideo: Bool, audio: InjectedAudioInput? = nil,
+         onState: @escaping @Sendable (SessionState, DeviceInfo?) -> Void,
          onProblem: @escaping @Sendable (Problem) -> Void) {
         self.input = input
+        self.audio = audio
         self.cursorInVideo = cursorInVideo
         self.onState = onState
         self.onProblem = onProblem
@@ -64,17 +82,36 @@ final class HostMedia: HostSessionDelegate, @unchecked Sendable {
         let fit = request.width > 0 && request.height > 0
             ? PixelSize(width: Int(request.width), height: Int(request.height))
             : PixelSize(width: Int(client.capabilities.maxWidth), height: Int(client.capabilities.maxHeight))
-        let size = StreamSizing.size(display: display.pixels, fit: fit)
-        let rate = min(Int(request.frameRate == 0 ? 60 : request.frameRate), 60)
-        log.info("stream \(display.id) at \(size.description, privacy: .public), \(rate) fps for \(client.model, privacy: .public)")
+        let full = StreamSizing.size(display: display.pixels, fit: fit)
+        // The adaptation ladder's point (plan section 8): rung 5 is the full size, and lower
+        // rungs shrink its long edge. Its frame rate never exceeds what the iPad asked for.
+        let mode = Self.mode(request.quality)
+        let limits = StreamLimits(maxKbps: request.maxBitrateKbps > 0 ? Int(request.maxBitrateKbps) : nil,
+                                  maxFrameRate: request.maxFrameRate > 0 ? Int(request.maxFrameRate) : nil)
+        let point = lock.withLock { () -> LadderPoint in
+            let key = "\(display.id) \(full.longEdge) \(negotiated)"
+            if var ladder, ladderKey == key {
+                _ = ladder.reconfigure(mode: mode, limits: limits)
+                self.ladder = ladder
+            } else {
+                ladder = AdaptationLadder(topLongEdge: full.longEdge, codec: negotiated, mode: mode, limits: limits)
+                ladderKey = key
+            }
+            return ladder!.current
+        }
+        let size = StreamSizing.size(display: display.pixels, fit: fit, maxLongEdge: min(point.longEdge, full.longEdge))
+        let rate = min(Int(request.frameRate == 0 ? 60 : request.frameRate), 60, point.frameRate)
+        let codec = lock.withLock { negotiated }
+        log.info("stream \(display.id) at \(size.description, privacy: .public), \(rate) fps, \(point.description, privacy: .public) for \(client.model, privacy: .public)")
         return .with {
             $0.displayID = display.id
             $0.width = UInt32(size.width)
             $0.height = UInt32(size.height)
             $0.frameRate = UInt32(rate)
-            // The transport negotiates the codec; HEVC is first on both sides. Phase 5 reports
-            // the negotiated one and adds the H.264 fallback.
-            $0.codec = .hevc
+            $0.codec = codec == .hevc ? .hevc : .h264
+            $0.rung = UInt32(point.rung)
+            $0.maxBitrateKbps = UInt32(point.ceilingKbps)
+            $0.audio = request.audio && audio != nil
             $0.quality = request.quality == .unspecified ? .balanced : request.quality
             $0.contentRect = .with { $0.width = Float(size.width); $0.height = Float(size.height) }
             $0.scale = Float(Double(size.width) / display.bounds.width)
@@ -83,7 +120,9 @@ final class HostMedia: HostSessionDelegate, @unchecked Sendable {
 
     func hostSessionStartMedia(_ applied: Farside_V1_StreamConfigApplied) {
         let settings = CaptureSettings(width: Int(applied.width), height: Int(applied.height),
-                                       framesPerSecond: Int(applied.frameRate), showsCursor: cursorInVideo)
+                                       framesPerSecond: Int(applied.frameRate),
+                                       capturesAudio: applied.audio && audio != nil, showsCursor: cursorInVideo)
+        stopRefinement()
         let started = lock.withLock { () -> Int in
             streamedDisplay = applied.displayID
             generation += 1
@@ -104,10 +143,15 @@ final class HostMedia: HostSessionDelegate, @unchecked Sendable {
         let capture = lock.withLock { () -> DisplayCapture? in
             guard generation == started else { return nil }
             let transport = self.transport
+            let audio = settings.capturesAudio ? self.audio : nil
             let capture = DisplayCapture(
-                onFrame: { frame in
+                onFrame: { [weak self] frame in
                     FrameTimeline.shared.mark(.captured, at: frame.arrivalTicks)
                     transport?.push(frame.pixels, timestampNs: Int64(HostClock.seconds(frame.displayTicks) * 1_000_000_000))
+                    self?.frameSent(frame.pixels)
+                },
+                onAudio: audio.map { input -> CapturedAudioHandler in
+                    { left, right, frames, ticks in input.push(left: left, right: right, frames: frames, hostTime: ticks) }
                 },
                 onStop: { [weak self] error in
                     guard let self, let error else { return }
@@ -160,6 +204,7 @@ final class HostMedia: HostSessionDelegate, @unchecked Sendable {
     }
 
     func hostSessionStopMedia() {
+        stopRefinement()
         let capture = lock.withLock { () -> DisplayCapture? in
             generation += 1
             defer { self.capture = nil }
@@ -188,6 +233,140 @@ final class HostMedia: HostSessionDelegate, @unchecked Sendable {
 
     func hostSessionInput(_ body: Envelope.OneOf_Body, seq: UInt32) {
         input.handle(body, seq: seq)
+    }
+
+    /// At most one key frame every 300 ms on the iPad's request (plan section 8, key frame policy).
+    func hostSessionKeyFrameRequested() {
+        let now = ContinuousClock.now
+        let send = lock.withLock { () -> Bool in
+            if let last = lastKeyFrameRequest, now - last < .milliseconds(300) { return false }
+            lastKeyFrameRequest = now
+            return true
+        }
+        if send { lock.withLock { transport }?.requestKeyFrame() }
+    }
+
+    // MARK: Stream quality (plan section 8, Phase 5)
+
+    static func mode(_ quality: Farside_V1_QualityPreference) -> QualityMode {
+        switch quality {
+        case .sharper: .sharper
+        case .smoother: .smoother
+        default: .balanced
+        }
+    }
+
+    /// The ladder's current point, for the sender's limits.
+    var currentPoint: LadderPoint? { lock.withLock { ladder?.current } }
+
+    /// A frame left the encoder: the newest one is the clock map's pair.
+    func encoded(_ report: EncodedFrameReport) {
+        lock.withLock { latestEncoded = report }
+    }
+
+    /// The newest frame's RTP timestamp and capture time, for the iPad's frame age.
+    func clockMap() -> Farside_V1_ClockMap? {
+        guard let report = lock.withLock({ latestEncoded }), report.captureNs > 0 else { return nil }
+        return .with {
+            $0.rtpTimestamp = report.rtpTimestamp
+            $0.hostTimeUs = UInt64(report.captureNs / 1000)
+        }
+    }
+
+    /// One second of the quality loop: feeds the ladder and returns the stats report for the iPad,
+    /// and whether the ladder moved, in which case the session applies the stream again.
+    func qualityTick(stats: TransportStats, counters: EncoderCounters, at time: Double) -> (report: Farside_V1_StatsReport, moved: Bool) {
+        let codec: VideoCodec? = stats.codec.map { $0.uppercased().contains("H264") ? .h264 : .hevc }
+        // The bandwidth estimate. Before the first estimate, treat the ceiling as available.
+        let estimateKbps = (stats.availableOutgoingBitrate ?? stats.targetBitrate).map { $0 / 1000 }
+        // Pressure: the encoder could not keep up and the gate dropped a quarter of the frames.
+        let pressured = counters.frames >= 10 && counters.droppedAtGate * 4 >= counters.frames
+        return lock.withLock {
+            if let codec, codec != negotiated {
+                negotiated = codec
+                log.info("negotiated \(codec.rawValue, privacy: .public)")
+            }
+            var moved = false
+            if var ladder, let estimateKbps {
+                if let point = ladder.update(estimateKbps: estimateKbps, pressured: pressured, at: time) {
+                    log.info("ladder: \(point.description, privacy: .public) at \(Int(estimateKbps)) kbps\(pressured ? ", pressured" : "", privacy: .public)")
+                    moved = true
+                }
+                self.ladder = ladder
+            }
+            let point = ladder?.current
+            let report = Farside_V1_StatsReport.with {
+                $0.rung = UInt32(point?.rung ?? 0)
+                $0.frameRate = UInt32(point?.frameRate ?? 0)
+                $0.width = UInt32(stats.frameWidth ?? 0)
+                $0.height = UInt32(stats.frameHeight ?? 0)
+                $0.codec = negotiated == .hevc ? .hevc : .h264
+                $0.estimateKbps = UInt32(max(0, estimateKbps ?? 0))
+                $0.targetKbps = UInt32(max(0, (stats.targetBitrate ?? 0) / 1000))
+                $0.encodeMs = Float(counters.averageEncodeMs)
+                $0.framesSent = UInt32(counters.frames)
+                $0.refinements = UInt32(refinements)
+                $0.droppedAtGate = UInt32(counters.droppedAtGate)
+            }
+            refinements = 0
+            return (report, moved)
+        }
+    }
+
+    /// A captured frame with new content went to the encoder: refinement starts over, and keeps
+    /// this frame to send again once motion stops (plan section 8, static screen refinement).
+    private func frameSent(_ pixels: PixelBufferBox) {
+        let now = HostClock.seconds(HostClock.now())
+        let needsTimer = lock.withLock { () -> Bool in
+            lastFrame = pixels
+            refinement.frameSent(at: now)
+            return refineTimer == nil
+        }
+        if needsTimer { startRefinementTimer() }
+    }
+
+    private func startRefinementTimer() {
+        let timer = DispatchSource.makeTimerSource(queue: refineQueue)
+        timer.schedule(deadline: .now() + .milliseconds(20), repeating: .milliseconds(20), leeway: .milliseconds(5))
+        timer.setEventHandler { [weak self] in self?.refineTick() }
+        let started = lock.withLock { () -> Bool in
+            guard refineTimer == nil else { return false }
+            refineTimer = timer
+            return true
+        }
+        if started { timer.resume() }
+    }
+
+    private func refineTick() {
+        let now = HostClock.now()
+        var finished: DispatchSourceTimer?
+        let due = lock.withLock { () -> (PixelBufferBox, SessionTransport)? in
+            guard refinement.tick(at: HostClock.seconds(now)), let frame = lastFrame, let transport else {
+                // Done refining: let go of the frame, so the capture pool gets its surface back,
+                // and stop ticking until motion starts again.
+                if !refinement.isRefining {
+                    lastFrame = nil
+                    finished = refineTimer
+                    refineTimer = nil
+                }
+                return nil
+            }
+            refinements += 1
+            return (frame, transport)
+        }
+        finished?.cancel()
+        guard let (frame, transport) = due else { return }
+        transport.push(frame, timestampNs: Int64(HostClock.seconds(now) * 1_000_000_000))
+    }
+
+    private func stopRefinement() {
+        let timer = lock.withLock { () -> DispatchSourceTimer? in
+            refinement.reset()
+            lastFrame = nil
+            defer { refineTimer = nil }
+            return refineTimer
+        }
+        timer?.cancel()
     }
 
     // MARK: Wire form

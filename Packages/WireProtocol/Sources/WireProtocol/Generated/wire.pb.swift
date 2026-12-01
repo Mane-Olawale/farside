@@ -8,10 +8,12 @@
 // For information on using the generated types, please see the documentation:
 //   https://github.com/apple/swift-protobuf/
 
-// Farside wire protocol, version 1.1 (plan sections 9, 10, 11 and 21 C).
+// Farside wire protocol, version 1.3 (plan sections 9, 10, 11 and 21 C).
 //
 // 1.0: handshake, stream config, displays, ping, bye.
 // 1.1: input (30s) and cursor (40s) messages, Phase 2.
+// 1.2: pause, resume and notices, Phase 4.
+// 1.3: stream quality, Phase 5: clock map, stats report, key frame request, limits and rung.
 //
 // Every data channel message is exactly one Envelope. The channel keeps message boundaries,
 // so there is no length prefix.
@@ -499,6 +501,15 @@ public nonisolated struct Farside_V1_Envelope: Sendable {
     set {body = .resume(newValue)}
   }
 
+  /// 1.3
+  public var keyFrameRequest: Farside_V1_KeyFrameRequest {
+    get {
+      if case .keyFrameRequest(let v)? = body {return v}
+      return Farside_V1_KeyFrameRequest()
+    }
+    set {body = .keyFrameRequest(newValue)}
+  }
+
   /// 1.2
   public var notice: Farside_V1_Notice {
     get {
@@ -506,6 +517,24 @@ public nonisolated struct Farside_V1_Envelope: Sendable {
       return Farside_V1_Notice()
     }
     set {body = .notice(newValue)}
+  }
+
+  /// 1.3
+  public var clockMap: Farside_V1_ClockMap {
+    get {
+      if case .clockMap(let v)? = body {return v}
+      return Farside_V1_ClockMap()
+    }
+    set {body = .clockMap(newValue)}
+  }
+
+  /// 1.3
+  public var statsReport: Farside_V1_StatsReport {
+    get {
+      if case .statsReport(let v)? = body {return v}
+      return Farside_V1_StatsReport()
+    }
+    set {body = .statsReport(newValue)}
   }
 
   public var bye: Farside_V1_Bye {
@@ -625,8 +654,14 @@ public nonisolated struct Farside_V1_Envelope: Sendable {
     case pause(Farside_V1_Pause)
     /// 1.2
     case resume(Farside_V1_Resume)
+    /// 1.3
+    case keyFrameRequest(Farside_V1_KeyFrameRequest)
     /// 1.2
     case notice(Farside_V1_Notice)
+    /// 1.3
+    case clockMap(Farside_V1_ClockMap)
+    /// 1.3
+    case statsReport(Farside_V1_StatsReport)
     case bye(Farside_V1_Bye)
     /// input, iPad to Mac (reliable `input` channel unless noted)
     case pointerMove(Farside_V1_PointerMove)
@@ -839,6 +874,11 @@ public nonisolated struct Farside_V1_StreamConfig: Sendable {
 
   public var audio: Bool = false
 
+  /// 1.3: caps from the iPad's conditions (heat, Low Power Mode, cellular, data saver). Zero is no cap.
+  public var maxBitrateKbps: UInt32 = 0
+
+  public var maxFrameRate: UInt32 = 0
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -895,6 +935,12 @@ public nonisolated struct Farside_V1_StreamConfigApplied: Sendable {
 
   /// Stream pixels per display point.
   public var scale: Float = 0
+
+  /// 1.3: the adaptation ladder's rung, 0 to 5 (plan section 8).
+  public var rung: UInt32 = 0
+
+  /// 1.3: the sender's ceiling at this rung.
+  public var maxBitrateKbps: UInt32 = 0
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -976,6 +1022,73 @@ public nonisolated struct Farside_V1_Pong: Sendable {
 
   /// The ponging side's clock when the Ping arrived.
   public var receiverTimeUs: UInt64 = 0
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// iPad to Mac: a frame could not be decoded; send a key frame. Backup for the transport's own
+/// request (plan section 10, control messages). 1.3.
+public nonisolated struct Farside_V1_KeyFrameRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// Mac to iPad, once a second: pairs a video frame's 90 kHz RTP timestamp with the Mac's
+/// monotonic clock when it was captured, for frame age (plan section 8). 1.3.
+public nonisolated struct Farside_V1_ClockMap: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var rtpTimestamp: UInt32 = 0
+
+  public var hostTimeUs: UInt64 = 0
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// Mac to iPad, once a second: the sending side of the pipeline, for the stats overlay. 1.3.
+public nonisolated struct Farside_V1_StatsReport: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var rung: UInt32 = 0
+
+  public var frameRate: UInt32 = 0
+
+  public var width: UInt32 = 0
+
+  public var height: UInt32 = 0
+
+  public var codec: Farside_V1_VideoCodec = .unspecified
+
+  /// The transport's bandwidth estimate.
+  public var estimateKbps: UInt32 = 0
+
+  /// What the encoder is asked for.
+  public var targetKbps: UInt32 = 0
+
+  /// Average over the last second.
+  public var encodeMs: Float = 0
+
+  /// In the last second.
+  public var framesSent: UInt32 = 0
+
+  /// Static screen refinement passes in the last second.
+  public var refinements: UInt32 = 0
+
+  /// Frames replaced before the encoder took them.
+  public var droppedAtGate: UInt32 = 0
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -1276,7 +1389,7 @@ nonisolated extension Farside_V1_Modifier: SwiftProtobuf._ProtoNameProviding {
 
 nonisolated extension Farside_V1_Envelope: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Envelope"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}seq\0\u{3}sent_at_us\0\u{2}\u{8}hello\0\u{3}hello_ack\0\u{3}stream_config\0\u{3}stream_config_applied\0\u{3}display_list\0\u{1}ping\0\u{1}pong\0\u{1}pause\0\u{1}resume\0\u{2}\u{2}notice\0\u{2}\u{3}bye\0\u{4}\u{7}pointer_move\0\u{3}pointer_delta\0\u{1}button\0\u{1}scroll\0\u{1}key\0\u{1}text\0\u{3}release_all\0\u{4}\u{2}input_heartbeat\0\u{4}\u{2}cursor_shape\0\u{3}cursor_state\0\u{3}cursor_position\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}seq\0\u{3}sent_at_us\0\u{2}\u{8}hello\0\u{3}hello_ack\0\u{3}stream_config\0\u{3}stream_config_applied\0\u{3}display_list\0\u{1}ping\0\u{1}pong\0\u{1}pause\0\u{1}resume\0\u{3}key_frame_request\0\u{1}notice\0\u{3}clock_map\0\u{3}stats_report\0\u{1}bye\0\u{4}\u{7}pointer_move\0\u{3}pointer_delta\0\u{1}button\0\u{1}scroll\0\u{1}key\0\u{1}text\0\u{3}release_all\0\u{4}\u{2}input_heartbeat\0\u{4}\u{2}cursor_shape\0\u{3}cursor_state\0\u{3}cursor_position\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1403,6 +1516,19 @@ nonisolated extension Farside_V1_Envelope: SwiftProtobuf.Message, SwiftProtobuf.
           self.body = .resume(v)
         }
       }()
+      case 19: try {
+        var v: Farside_V1_KeyFrameRequest?
+        var hadOneofValue = false
+        if let current = self.body {
+          hadOneofValue = true
+          if case .keyFrameRequest(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.body = .keyFrameRequest(v)
+        }
+      }()
       case 20: try {
         var v: Farside_V1_Notice?
         var hadOneofValue = false
@@ -1414,6 +1540,32 @@ nonisolated extension Farside_V1_Envelope: SwiftProtobuf.Message, SwiftProtobuf.
         if let v = v {
           if hadOneofValue {try decoder.handleConflictingOneOf()}
           self.body = .notice(v)
+        }
+      }()
+      case 21: try {
+        var v: Farside_V1_ClockMap?
+        var hadOneofValue = false
+        if let current = self.body {
+          hadOneofValue = true
+          if case .clockMap(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.body = .clockMap(v)
+        }
+      }()
+      case 22: try {
+        var v: Farside_V1_StatsReport?
+        var hadOneofValue = false
+        if let current = self.body {
+          hadOneofValue = true
+          if case .statsReport(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.body = .statsReport(v)
         }
       }()
       case 23: try {
@@ -1625,9 +1777,21 @@ nonisolated extension Farside_V1_Envelope: SwiftProtobuf.Message, SwiftProtobuf.
       guard case .resume(let v)? = self.body else { preconditionFailure() }
       try visitor.visitSingularMessageField(value: v, fieldNumber: 18)
     }()
+    case .keyFrameRequest?: try {
+      guard case .keyFrameRequest(let v)? = self.body else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 19)
+    }()
     case .notice?: try {
       guard case .notice(let v)? = self.body else { preconditionFailure() }
       try visitor.visitSingularMessageField(value: v, fieldNumber: 20)
+    }()
+    case .clockMap?: try {
+      guard case .clockMap(let v)? = self.body else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 21)
+    }()
+    case .statsReport?: try {
+      guard case .statsReport(let v)? = self.body else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 22)
     }()
     case .bye?: try {
       guard case .bye(let v)? = self.body else { preconditionFailure() }
@@ -2024,7 +2188,7 @@ nonisolated extension Farside_V1_HelloAck: SwiftProtobuf.Message, SwiftProtobuf.
 
 nonisolated extension Farside_V1_StreamConfig: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".StreamConfig"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}display_id\0\u{1}width\0\u{1}height\0\u{3}frame_rate\0\u{3}codec_preference\0\u{1}quality\0\u{1}audio\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}display_id\0\u{1}width\0\u{1}height\0\u{3}frame_rate\0\u{3}codec_preference\0\u{1}quality\0\u{1}audio\0\u{3}max_bitrate_kbps\0\u{3}max_frame_rate\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2039,6 +2203,8 @@ nonisolated extension Farside_V1_StreamConfig: SwiftProtobuf.Message, SwiftProto
       case 5: try { try decoder.decodeRepeatedEnumField(value: &self.codecPreference) }()
       case 6: try { try decoder.decodeSingularEnumField(value: &self.quality) }()
       case 7: try { try decoder.decodeSingularBoolField(value: &self.audio) }()
+      case 8: try { try decoder.decodeSingularUInt32Field(value: &self.maxBitrateKbps) }()
+      case 9: try { try decoder.decodeSingularUInt32Field(value: &self.maxFrameRate) }()
       default: break
       }
     }
@@ -2066,6 +2232,12 @@ nonisolated extension Farside_V1_StreamConfig: SwiftProtobuf.Message, SwiftProto
     if self.audio != false {
       try visitor.visitSingularBoolField(value: self.audio, fieldNumber: 7)
     }
+    if self.maxBitrateKbps != 0 {
+      try visitor.visitSingularUInt32Field(value: self.maxBitrateKbps, fieldNumber: 8)
+    }
+    if self.maxFrameRate != 0 {
+      try visitor.visitSingularUInt32Field(value: self.maxFrameRate, fieldNumber: 9)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -2077,6 +2249,8 @@ nonisolated extension Farside_V1_StreamConfig: SwiftProtobuf.Message, SwiftProto
     if lhs.codecPreference != rhs.codecPreference {return false}
     if lhs.quality != rhs.quality {return false}
     if lhs.audio != rhs.audio {return false}
+    if lhs.maxBitrateKbps != rhs.maxBitrateKbps {return false}
+    if lhs.maxFrameRate != rhs.maxFrameRate {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -2129,7 +2303,7 @@ nonisolated extension Farside_V1_Rect: SwiftProtobuf.Message, SwiftProtobuf._Mes
 
 nonisolated extension Farside_V1_StreamConfigApplied: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".StreamConfigApplied"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}display_id\0\u{1}width\0\u{1}height\0\u{3}frame_rate\0\u{1}codec\0\u{1}quality\0\u{1}audio\0\u{3}content_rect\0\u{1}scale\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}display_id\0\u{1}width\0\u{1}height\0\u{3}frame_rate\0\u{1}codec\0\u{1}quality\0\u{1}audio\0\u{3}content_rect\0\u{1}scale\0\u{1}rung\0\u{3}max_bitrate_kbps\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2146,6 +2320,8 @@ nonisolated extension Farside_V1_StreamConfigApplied: SwiftProtobuf.Message, Swi
       case 7: try { try decoder.decodeSingularBoolField(value: &self.audio) }()
       case 8: try { try decoder.decodeSingularMessageField(value: &self._contentRect) }()
       case 9: try { try decoder.decodeSingularFloatField(value: &self.scale) }()
+      case 10: try { try decoder.decodeSingularUInt32Field(value: &self.rung) }()
+      case 11: try { try decoder.decodeSingularUInt32Field(value: &self.maxBitrateKbps) }()
       default: break
       }
     }
@@ -2183,6 +2359,12 @@ nonisolated extension Farside_V1_StreamConfigApplied: SwiftProtobuf.Message, Swi
     if self.scale.bitPattern != 0 {
       try visitor.visitSingularFloatField(value: self.scale, fieldNumber: 9)
     }
+    if self.rung != 0 {
+      try visitor.visitSingularUInt32Field(value: self.rung, fieldNumber: 10)
+    }
+    if self.maxBitrateKbps != 0 {
+      try visitor.visitSingularUInt32Field(value: self.maxBitrateKbps, fieldNumber: 11)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -2196,6 +2378,8 @@ nonisolated extension Farside_V1_StreamConfigApplied: SwiftProtobuf.Message, Swi
     if lhs.audio != rhs.audio {return false}
     if lhs._contentRect != rhs._contentRect {return false}
     if lhs.scale != rhs.scale {return false}
+    if lhs.rung != rhs.rung {return false}
+    if lhs.maxBitrateKbps != rhs.maxBitrateKbps {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -2376,6 +2560,140 @@ nonisolated extension Farside_V1_Pong: SwiftProtobuf.Message, SwiftProtobuf._Mes
   public static func ==(lhs: Farside_V1_Pong, rhs: Farside_V1_Pong) -> Bool {
     if lhs.pingSenderTimeUs != rhs.pingSenderTimeUs {return false}
     if lhs.receiverTimeUs != rhs.receiverTimeUs {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Farside_V1_KeyFrameRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".KeyFrameRequest"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap()
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    // Load everything into unknown fields
+    while try decoder.nextFieldNumber() != nil {}
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Farside_V1_KeyFrameRequest, rhs: Farside_V1_KeyFrameRequest) -> Bool {
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Farside_V1_ClockMap: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".ClockMap"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}rtp_timestamp\0\u{3}host_time_us\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularUInt32Field(value: &self.rtpTimestamp) }()
+      case 2: try { try decoder.decodeSingularUInt64Field(value: &self.hostTimeUs) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if self.rtpTimestamp != 0 {
+      try visitor.visitSingularUInt32Field(value: self.rtpTimestamp, fieldNumber: 1)
+    }
+    if self.hostTimeUs != 0 {
+      try visitor.visitSingularUInt64Field(value: self.hostTimeUs, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Farside_V1_ClockMap, rhs: Farside_V1_ClockMap) -> Bool {
+    if lhs.rtpTimestamp != rhs.rtpTimestamp {return false}
+    if lhs.hostTimeUs != rhs.hostTimeUs {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Farside_V1_StatsReport: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".StatsReport"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}rung\0\u{3}frame_rate\0\u{1}width\0\u{1}height\0\u{1}codec\0\u{3}estimate_kbps\0\u{3}target_kbps\0\u{3}encode_ms\0\u{3}frames_sent\0\u{1}refinements\0\u{3}dropped_at_gate\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularUInt32Field(value: &self.rung) }()
+      case 2: try { try decoder.decodeSingularUInt32Field(value: &self.frameRate) }()
+      case 3: try { try decoder.decodeSingularUInt32Field(value: &self.width) }()
+      case 4: try { try decoder.decodeSingularUInt32Field(value: &self.height) }()
+      case 5: try { try decoder.decodeSingularEnumField(value: &self.codec) }()
+      case 6: try { try decoder.decodeSingularUInt32Field(value: &self.estimateKbps) }()
+      case 7: try { try decoder.decodeSingularUInt32Field(value: &self.targetKbps) }()
+      case 8: try { try decoder.decodeSingularFloatField(value: &self.encodeMs) }()
+      case 9: try { try decoder.decodeSingularUInt32Field(value: &self.framesSent) }()
+      case 10: try { try decoder.decodeSingularUInt32Field(value: &self.refinements) }()
+      case 11: try { try decoder.decodeSingularUInt32Field(value: &self.droppedAtGate) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if self.rung != 0 {
+      try visitor.visitSingularUInt32Field(value: self.rung, fieldNumber: 1)
+    }
+    if self.frameRate != 0 {
+      try visitor.visitSingularUInt32Field(value: self.frameRate, fieldNumber: 2)
+    }
+    if self.width != 0 {
+      try visitor.visitSingularUInt32Field(value: self.width, fieldNumber: 3)
+    }
+    if self.height != 0 {
+      try visitor.visitSingularUInt32Field(value: self.height, fieldNumber: 4)
+    }
+    if self.codec != .unspecified {
+      try visitor.visitSingularEnumField(value: self.codec, fieldNumber: 5)
+    }
+    if self.estimateKbps != 0 {
+      try visitor.visitSingularUInt32Field(value: self.estimateKbps, fieldNumber: 6)
+    }
+    if self.targetKbps != 0 {
+      try visitor.visitSingularUInt32Field(value: self.targetKbps, fieldNumber: 7)
+    }
+    if self.encodeMs.bitPattern != 0 {
+      try visitor.visitSingularFloatField(value: self.encodeMs, fieldNumber: 8)
+    }
+    if self.framesSent != 0 {
+      try visitor.visitSingularUInt32Field(value: self.framesSent, fieldNumber: 9)
+    }
+    if self.refinements != 0 {
+      try visitor.visitSingularUInt32Field(value: self.refinements, fieldNumber: 10)
+    }
+    if self.droppedAtGate != 0 {
+      try visitor.visitSingularUInt32Field(value: self.droppedAtGate, fieldNumber: 11)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Farside_V1_StatsReport, rhs: Farside_V1_StatsReport) -> Bool {
+    if lhs.rung != rhs.rung {return false}
+    if lhs.frameRate != rhs.frameRate {return false}
+    if lhs.width != rhs.width {return false}
+    if lhs.height != rhs.height {return false}
+    if lhs.codec != rhs.codec {return false}
+    if lhs.estimateKbps != rhs.estimateKbps {return false}
+    if lhs.targetKbps != rhs.targetKbps {return false}
+    if lhs.encodeMs != rhs.encodeMs {return false}
+    if lhs.framesSent != rhs.framesSent {return false}
+    if lhs.refinements != rhs.refinements {return false}
+    if lhs.droppedAtGate != rhs.droppedAtGate {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

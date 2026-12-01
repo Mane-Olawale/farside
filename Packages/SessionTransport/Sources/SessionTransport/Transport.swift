@@ -23,9 +23,19 @@ public protocol SessionTransport: AnyObject, Sendable {
     func stats(completion: @escaping @Sendable (TransportStats) -> Void)
     /// Closes everything. Safe to call more than once.
     func close()
+    /// Host only: the next frame goes out as a key frame (plan section 8, key frame policy).
+    func requestKeyFrame()
+    /// Host only: the sender's ceiling for the adaptation ladder's current point.
+    func setSendLimits(_ limits: SendLimits)
+    /// Host only: what the encoder did since the last call.
+    func takeEncoderCounters() -> EncoderCounters
 }
 
 extension SessionTransport {
+    public func requestKeyFrame() {}
+    public func setSendLimits(_ limits: SendLimits) {}
+    public func takeEncoderCounters() -> EncoderCounters { EncoderCounters() }
+
     public func stats() async -> TransportStats {
         await withCheckedContinuation { continuation in
             stats { continuation.resume(returning: $0) }
@@ -60,6 +70,47 @@ public enum TransportEvent: Sendable, Equatable {
     case log(String)
 }
 
+/// The sender's limits at one point of the adaptation ladder.
+public struct SendLimits: Sendable, Equatable {
+    public var maxBitrateKbps: Int
+    public var maxFrameRate: Int
+
+    public init(maxBitrateKbps: Int, maxFrameRate: Int) {
+        self.maxBitrateKbps = maxBitrateKbps
+        self.maxFrameRate = maxFrameRate
+    }
+}
+
+/// The encoder's work over an interval, for the ladder and the stats report.
+public struct EncoderCounters: Sendable, Equatable {
+    public var frames = 0
+    public var keyFrames = 0
+    public var bytes = 0
+    public var encodeSeconds = 0.0
+    /// Frames replaced in the gate before the encoder took them: the encoder could not keep up.
+    public var droppedAtGate = 0
+    /// Frames the encoder failed or dropped.
+    public var failed = 0
+
+    public init() {}
+
+    public var averageEncodeMs: Double { frames > 0 ? encodeSeconds / Double(frames) * 1000 : 0 }
+}
+
+/// One encoded frame, as the host's clock map needs it.
+public struct EncodedFrameReport: Sendable, Equatable {
+    public var rtpTimestamp: UInt32
+    /// The capture time the frame was pushed with, on the host's monotonic clock.
+    public var captureNs: Int64
+    public var isKeyFrame: Bool
+
+    public init(rtpTimestamp: UInt32, captureNs: Int64, isKeyFrame: Bool) {
+        self.rtpTimestamp = rtpTimestamp
+        self.captureNs = captureNs
+        self.isKeyFrame = isKeyFrame
+    }
+}
+
 /// Callbacks a transport delivers on. They may arrive on any queue. `frame` is the video hot
 /// path and must return quickly (plan section 5, rule 4).
 public struct TransportHandlers: Sendable {
@@ -67,13 +118,17 @@ public struct TransportHandlers: Sendable {
     public var event: @Sendable (TransportEvent) -> Void
     /// Client only: a decoded frame and its RTP timestamp.
     public var frame: (@Sendable (PixelBufferBox, UInt32) -> Void)?
+    /// Host only: a frame left the encoder. Runs on an encoder thread; keep it short.
+    public var encoded: (@Sendable (EncodedFrameReport) -> Void)?
 
     public init(signal: @escaping @Sendable (SignalMessage) -> Void,
                 event: @escaping @Sendable (TransportEvent) -> Void,
-                frame: (@Sendable (PixelBufferBox, UInt32) -> Void)? = nil) {
+                frame: (@Sendable (PixelBufferBox, UInt32) -> Void)? = nil,
+                encoded: (@Sendable (EncodedFrameReport) -> Void)? = nil) {
         self.signal = signal
         self.event = event
         self.frame = frame
+        self.encoded = encoded
     }
 }
 

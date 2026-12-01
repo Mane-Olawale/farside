@@ -31,6 +31,23 @@ struct StatsSnapshot: Equatable {
     var framesDropped: Double?
     var replacedBeforeRefresh: Int = 0
     var skippedRefreshes: Int = 0
+    // Phase 5: the Mac's side, and frame age.
+    var rung: Int?
+    var frameRate: Int?
+    var estimateMbps: Double?
+    var hostEncodeMs: Double?
+    var refinements: Int = 0
+    var frameAgeP50: Double?
+    var frameAgeP95: Double?
+    var limitReasons: [String] = []
+}
+
+/// What every stream request carries besides the display: the person's preferences and the
+/// iPad's caps (plan section 7, quality and device conditions).
+struct StreamOptions: Sendable, Equatable {
+    var quality: Farside_V1_QualityPreference = .balanced
+    var audio = true
+    var limits = StreamLimits.none
 }
 
 /// One session from the iPad's side: signaling, the transport, decode, presentation and stats.
@@ -74,7 +91,58 @@ final class ConnectionModel: Identifiable {
     func switchDisplay(_ id: UInt32) {
         guard id != applied?.displayID else { return }
         note("switching to display \(id)")
-        session?.requestStream(Self.streamRequest(displays: displays, screenPixels: screenPixels, preferred: id))
+        session?.requestStream(Self.streamRequest(displays: displays, screenPixels: screenPixels, preferred: id, options: options))
+    }
+
+    /// The next display in the Mac's arrangement, left to right, wrapping (plan section 10).
+    func nextDisplay() {
+        let ordered = displays.sorted { ($0.originX, $0.originY) < ($1.originX, $1.originY) }
+        guard ordered.count > 1, let current = ordered.firstIndex(where: { $0.id == applied?.displayID }) else { return }
+        switchDisplay(ordered[(current + 1) % ordered.count].id)
+    }
+
+    // MARK: Stream preferences and conditions (Phase 5)
+
+    @ObservationIgnored let preferences = StreamPreferences.shared
+    @ObservationIgnored private let conditions = DeviceConditionsMonitor()
+    @ObservationIgnored private let frameAges = FrameAgeTracker()
+    @ObservationIgnored private var playout: AudioPlayout?
+
+    /// What the next request carries.
+    var options: StreamOptions {
+        StreamOptions(quality: preferences.wireQuality, audio: preferences.audio, limits: conditions.conditions.limits)
+    }
+
+    /// The quality, data saver or audio choice changed: ask the Mac again for the same display.
+    func preferencesChanged() {
+        conditions.setDataSaver(preferences.dataSaver)
+        playout?.setMuted(preferences.muted)
+        requestCurrentStream()
+    }
+
+    private func requestCurrentStream() {
+        guard state == .streaming, let applied else { return }
+        session?.requestStream(Self.streamRequest(displays: displays, screenPixels: screenPixels,
+                                                  preferred: applied.displayID, options: options))
+    }
+
+    /// The Mac lowered quality to keep up: a slow connection, shown as a small banner (plan
+    /// section 17, network profiles: poor).
+    var slowConnection: Bool { state == .streaming && (stats.rung ?? 5) <= 1 }
+
+    func hostReport(_ body: Envelope.OneOf_Body) {
+        switch body {
+        case .statsReport(let report):
+            stats.rung = Int(report.rung)
+            stats.frameRate = Int(report.frameRate)
+            stats.estimateMbps = Double(report.estimateKbps) / 1000
+            stats.hostEncodeMs = Double(report.encodeMs)
+            stats.refinements = Int(report.refinements)
+        case .clockMap(let map):
+            frameAges.setClockMap(RTPClockMap(rtpTimestamp: map.rtpTimestamp, hostMicroseconds: map.hostTimeUs))
+        default:
+            break
+        }
     }
 
     /// A notice from the Mac that does not end the session, shown over the picture.
@@ -239,7 +307,7 @@ final class ConnectionModel: Identifiable {
 
         let cursor = CursorModel(presenter: presenter)
         self.cursor = cursor
-        let link = ClientLink(model: self, preferredDisplay: lastDisplay)
+        let link = ClientLink(model: self, preferredDisplay: lastDisplay, options: options, frameAges: frameAges)
         link.cursor.withLock { $0 = cursor }
         let log = self.log
         let session = ClientSession(signaling: signaling, local: Self.deviceInfo(), delegate: link,
@@ -250,14 +318,24 @@ final class ConnectionModel: Identifiable {
         let firstFrame = FirstFrameClock(start: connectStarted) { [weak self] seconds in
             Task { @MainActor in self?.timeToFirstFrame = seconds }
         }
+        let frameAges = self.frameAges
+        // System audio (plan section 10): played unless the person turned it off.
+        let playout: AudioPlayout? = preferences.audio ? AudioPlayout() : nil
+        playout?.setMuted(preferences.muted)
+        self.playout = playout
+        let keyFrames = KeyFrameAsker { [weak session] in session?.requestKeyFrame() }
         let transport = WebRTCTransport(
             role: .client, configuration: configuration,
-            makeDecoder: { _ in VideoDecoder() },
-            handlers: session.transportHandlers(frame: { pixels, _ in
-                var onPresented: (@Sendable (UInt32, RenderTimes) -> Void)?
-                if firstFrame.pending { onPresented = { _, times in firstFrame.presented(times) } }
-                presenter.enqueue(pixels, presented: onPresented)
+            audio: playout.map { .receive($0) } ?? .none,
+            makeDecoder: { _ in AskingDecoder(VideoDecoder(), onFailure: keyFrames.ask) },
+            handlers: session.transportHandlers(frame: { pixels, rtp in
+                presenter.enqueue(pixels) { _, times in
+                    if firstFrame.pending { firstFrame.presented(times) }
+                    frameAges.presented(rtp: rtp, presentedSeconds: times.presentedSeconds)
+                }
             }))
+        conditions.onChange = { [weak self] in self?.requestCurrentStream() }
+        conditions.start(dataSaver: preferences.dataSaver)
         self.link = link
         self.session = session
         self.transport = transport
@@ -280,6 +358,7 @@ final class ConnectionModel: Identifiable {
     }
 
     func disconnect() {
+        conditions.stop()
         closedByUser = true
         retryTask?.cancel()
         reconnecting = false
@@ -415,7 +494,7 @@ final class ConnectionModel: Identifiable {
     /// What to ask the Mac for: its main display, fitted to this screen in pixels.
     /// The display shown before a reconnect if it is still there, else the main one.
     nonisolated static func streamRequest(displays: [Farside_V1_Display], screenPixels: CGSize,
-                                          preferred: UInt32? = nil) -> Farside_V1_StreamConfig {
+                                          preferred: UInt32? = nil, options: StreamOptions = StreamOptions()) -> Farside_V1_StreamConfig {
         let display = displays.first { $0.id == preferred } ?? displays.first(where: \.main) ?? displays.first
         return .with {
             $0.displayID = display?.id ?? 0
@@ -423,7 +502,10 @@ final class ConnectionModel: Identifiable {
             $0.height = UInt32(screenPixels.height)
             $0.frameRate = 60
             $0.codecPreference = [.hevc, .h264]
-            $0.quality = .balanced
+            $0.quality = options.quality
+            $0.audio = options.audio
+            $0.maxBitrateKbps = UInt32(options.limits.maxKbps ?? 0)
+            $0.maxFrameRate = UInt32(options.limits.maxFrameRate ?? 0)
         }
     }
 
@@ -519,6 +601,11 @@ final class ConnectionModel: Identifiable {
         next.packetsLost = s.packetsLost
         next.freezes = s.freezeCount
         next.framesDropped = s.framesDropped
+        if let ages = frameAges.summary {
+            next.frameAgeP50 = ages.p50
+            next.frameAgeP95 = ages.p95
+        }
+        next.limitReasons = conditions.conditions.reasons
         stats = next
         record(path: path, bitrateMbps: next.bitrateMbps, rttMs: next.roundTripMs)
     }
@@ -573,17 +660,33 @@ private final class ClientLink: ClientSessionDelegate, @unchecked Sendable {
     private weak var model: ConnectionModel?
     private let screenPixels: CGSize
     private let preferredDisplay: UInt32?
+    private let options: StreamOptions
+    private let frameAges: FrameAgeTracker
 
     @MainActor
-    init(model: ConnectionModel, preferredDisplay: UInt32?) {
+    init(model: ConnectionModel, preferredDisplay: UInt32?, options: StreamOptions, frameAges: FrameAgeTracker) {
         self.model = model
         screenPixels = model.screenPixels
         self.preferredDisplay = preferredDisplay
+        self.options = options
+        self.frameAges = frameAges
     }
 
     func clientSessionChooseStream(displays: [Farside_V1_Display], host: DeviceInfo) -> Farside_V1_StreamConfig {
         Task { @MainActor [weak model] in model?.displaysChanged(displays) }
-        return ConnectionModel.streamRequest(displays: displays, screenPixels: screenPixels, preferred: preferredDisplay)
+        return ConnectionModel.streamRequest(displays: displays, screenPixels: screenPixels, preferred: preferredDisplay, options: options)
+    }
+
+    func clientSessionReport(_ body: Envelope.OneOf_Body) {
+        if case .clockMap(let map) = body {
+            frameAges.setClockMap(RTPClockMap(rtpTimestamp: map.rtpTimestamp, hostMicroseconds: map.hostTimeUs))
+            return
+        }
+        Task { @MainActor [weak model] in model?.hostReport(body) }
+    }
+
+    func clientSessionClockOffset(_ microseconds: Int64) {
+        frameAges.setOffset(microseconds)
     }
 
     func clientSessionApplied(_ applied: Farside_V1_StreamConfigApplied) {
@@ -610,6 +713,42 @@ private final class ClientLink: ClientSessionDelegate, @unchecked Sendable {
 
     func clientSessionNotice(_ notice: Farside_V1_Notice) {
         Task { @MainActor [weak model] in model?.show(notice) }
+    }
+}
+
+/// Asks the Mac for a key frame when a frame cannot be decoded, at most every 300 ms (plan
+/// section 8, loss recovery). A backup for the transport's own request.
+final class KeyFrameAsker: Sendable {
+    private let last = Mutex<CFTimeInterval>(0)
+    private let send: @Sendable () -> Void
+
+    init(send: @escaping @Sendable () -> Void) { self.send = send }
+
+    @Sendable func ask() {
+        let now = CACurrentMediaTime()
+        let due = last.withLock { last -> Bool in
+            guard now - last >= 0.3 else { return false }
+            last = now
+            return true
+        }
+        if due { send() }
+    }
+}
+
+/// The hardware decoder, reporting frames it could not take.
+final class AskingDecoder: FrameDecoding, Sendable {
+    private let inner: FrameDecoding
+    private let onFailure: @Sendable () -> Void
+
+    init(_ inner: FrameDecoding, onFailure: @escaping @Sendable () -> Void) {
+        self.inner = inner
+        self.onFailure = onFailure
+    }
+
+    func decodeFrame(_ frame: EncodedFrame, completion: @escaping @Sendable (PixelBufferBox) -> Void) -> Bool {
+        let accepted = inner.decodeFrame(frame, completion: completion)
+        if !accepted { onFailure() }
+        return accepted
     }
 }
 

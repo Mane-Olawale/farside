@@ -1898,6 +1898,28 @@ Exit criteria:
 4. Audio delay is 100 ms or less.
 5. The benchmark is written down, and latency is at least on par with RustDesk.
 
+Built (30 November 2026, `phase-5`). What each item became:
+
+| Item | What was built |
+| --- | --- |
+| Ladder with hysteresis | `MediaCore.AdaptationLadder`: the section 8 rungs from the top size and codec (H.264 needs 40 percent more), points per quality mode (balanced: frame rate then resolution; sharper: 30 fps from the first step, resolution last; smoother: resolution first), down after 2 s under the floor or under encoder pressure, up after 10 s 20 percent above the next floor. A 30 fps point's floor is 75 percent of the rung's, 15 fps 50 percent. The host runs it once a second from the transport's bandwidth estimate; pressure is the gate dropping a quarter of the frames |
+| Resolution switching without dropping the session | When the ladder moves, the host applies the iPad's last request again: the iPad hears the new size in StreamConfigApplied and capture restarts at it inside the same session. The sender's ceiling follows the point |
+| Quality preference | Sharper, Balanced, Smoother in the toolbar's quality menu, with Data Saver (3 Mbit/s, 30 fps) and Mac Audio. Remembered on the iPad |
+| Static screen refinement | Three passes of the last frame, 100 ms apart, after motion stops; the timer stops when done. VideoToolbox gives no per-frame quantizer through the API the host uses, so the pass count is fixed rather than stopping at a quantizer threshold |
+| Quantizer cap | Stays at 40. Tuning it needs the camera rig |
+| Playout delay | Stays at zero both ways. The frame age histogram now measures whether lossy networks need a small maximum; the field trials are per process, so a per-network choice would need the host to restart WebRTC |
+| Clock map and frame age | Wire 1.3 ClockMap once a second (RTP timestamp and capture time); the iPad estimates the Mac's clock offset from the lowest-round-trip ping of the last 16 and shows median and 95th percentile frame age from capture to present |
+| HEVC and H.264 | The host checks once for a low-latency HEVC encoder and offers H.264 only without one. The negotiated codec is read from the transport's stats, reported in StreamConfigApplied and the stats report, and sizes the ladder |
+| Long-term reference | Dropped for v1. The receiver's frame buffer in WebRTC treats a delta frame after a gap as undecodable until a key frame, whatever it references, and the Objective-C encoder interface gets no loss or acknowledgement feedback. Making it work means patching WebRTC's receiver, which the own-build item in Phase 8 would allow. HEVC LTR support on Apple's encoder is also unconfirmed |
+| Audio with mute | System audio from the capture stream, mono Opus on WebRTC's audio track (spike S4's path), on by default; Mac Audio and a mute button on the iPad. The Mac still plays sound on its own speakers |
+| Key frame requests | Wire 1.3 KeyFrameRequest from the iPad when its decoder refuses a frame, at most every 300 ms on both sides, beside the transport's own request |
+| Network profiles | `NetworkProfileTests` run the section 17 profiles against the ladder with a modelled estimate (85 percent of the link, noise growing with loss) for every mode and three seeds; every profile settles on its expected rung and stays there. They run on every pull request and nightly (`.github/workflows/nightly.yml`). `Tools/NetProfiles/netprofile.sh` shapes real traffic with dummynet for manual runs |
+| Thermal, Low Power Mode, cellular | `ClientConditions`: serious heat caps at 10 Mbit/s and 30 fps, critical at 5 Mbit/s, Low Power Mode at 30 fps, cellular at 8 Mbit/s, Low Data Mode or Data Saver at 3 Mbit/s and 30 fps; the tightest wins and the overlay says why |
+| Slow connection banner | Shown at rung 1 and below (section 17, poor) |
+| Benchmark | Procedure in `Docs/benchmark.md`. Needs the camera, both devices and RustDesk installed |
+
+Exit criteria, still to measure on the devices: 1 (camera), 2 (shaped runs with the script), 3 (crisp within 500 ms, by eye or camera), 4 (audio delay), 5 (benchmark).
+
 ### Phase 6: Comfort (weeks 17 to 18)
 
 Goal: the small things that decide whether you reach for it daily.

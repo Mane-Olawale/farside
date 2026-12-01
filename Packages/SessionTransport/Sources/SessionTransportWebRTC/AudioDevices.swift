@@ -141,6 +141,8 @@ public final class AudioPlayout: Sendable {
     public var hardwareIOBufferDuration: TimeInterval { device.hardwareIOBufferDuration }
     public var playedBuffers: Int { device.playedBuffers }
     public var stereoBuffers: Int { device.stereoBuffers }
+    /// Silences playback without stopping it, for the toolbar's mute button (plan section 10).
+    public func setMuted(_ muted: Bool) { device.setMuted(muted) }
 }
 
 final class PlayoutDevice: FixedFormatAudioDevice, @unchecked Sendable {
@@ -149,6 +151,7 @@ final class PlayoutDevice: FixedFormatAudioDevice, @unchecked Sendable {
     private var scratch = [Int16](repeating: 0, count: 8192)
     private let onRender: @Sendable (UnsafeBufferPointer<Int16>, Int, UInt64) -> Void
     private let muted: Bool
+    private let userMuted = Mutex(false)
     /// Buffers played, and how many had different left and right channels.
     private(set) var playedBuffers = 0
     private(set) var stereoBuffers = 0
@@ -192,9 +195,15 @@ final class PlayoutDevice: FixedFormatAudioDevice, @unchecked Sendable {
         }
         engine.attach(node)
         engine.connect(node, to: engine.mainMixerNode, format: format)
-        if muted { engine.mainMixerNode.outputVolume = 0 }
+        if muted || userMuted.withLock({ $0 }) { engine.mainMixerNode.outputVolume = 0 }
         source = node
         return super.initializePlayout()
+    }
+
+    func setMuted(_ on: Bool) {
+        userMuted.withLock { $0 = on }
+        guard !muted else { return }
+        engine.mainMixerNode.outputVolume = on ? 0 : 1
     }
 
     override func startPlayout() -> Bool {

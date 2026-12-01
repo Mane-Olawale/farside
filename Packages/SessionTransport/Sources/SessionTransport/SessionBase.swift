@@ -50,6 +50,9 @@ public class SessionBase: @unchecked Sendable {
     /// which the identity handshake signs (plan section 14).
     private let certificates = Mutex<(local: String?, remote: String?)>((nil, nil))
     var onRoundTrip: (@Sendable (Double) -> Void)?
+    /// The peer's clock relative to this one, from pings (plan section 8, measuring frame age).
+    private var clock = ClockOffsetEstimator()
+    var onClockOffset: (@Sendable (Int64) -> Void)?
     let log: @Sendable (String) -> Void
 
     init(role: SessionMachine.Role, signaling: SignalingChannel, timeouts: SessionTimeouts,
@@ -176,7 +179,7 @@ public class SessionBase: @unchecked Sendable {
                 $0.detail = byeDetail ?? ""
             }))
             // Also over signaling, in case the data channel is not up or already gone.
-            signaling.send(.bye(reason))
+            signaling.send(.bye(reason, detail: byeDetail))
         case .closeTransport:
             transport?.close()
             signaling.close()
@@ -258,6 +261,9 @@ public class SessionBase: @unchecked Sendable {
         case .candidate:
             transport?.handle(message)
         case .bye, .reject:
+            if let detail = message.body.detail, !detail.isEmpty, peerByeDetail == nil {
+                peerByeDetail = String(detail.prefix(64))
+            }
             apply(.peerEnded(message.endReason ?? .internalError))
         case .pair, .paired, .ring, .accept:
             break  // Pairing, and the internet path's ring and accept, are handled before the session.
@@ -322,9 +328,12 @@ public class SessionBase: @unchecked Sendable {
                 $0.receiverTimeUs = Self.microseconds()
             }))
         case .pong(let pong):
-            let rtt = Double(Self.microseconds() &- pong.pingSenderTimeUs) / 1_000_000
+            let now = Self.microseconds()
+            let rtt = Double(now &- pong.pingSenderTimeUs) / 1_000_000
             lastRoundTrip = rtt
             onRoundTrip?(rtt)
+            clock.add(sentUs: pong.pingSenderTimeUs, peerUs: pong.receiverTimeUs, receivedUs: now)
+            if let offset = clock.offsetUs { onClockOffset?(offset) }
         case .bye(let bye):
             if !bye.detail.isEmpty { peerByeDetail = String(bye.detail.prefix(64)) }
             apply(.peerEnded(SessionEndReason(wire: bye.reason)))

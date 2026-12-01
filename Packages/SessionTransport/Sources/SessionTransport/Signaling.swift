@@ -37,7 +37,9 @@ public struct SignalMessage: Sendable, Equatable {
         .init(kind: .candidate, body: .init(candidate: sdp, sdpMid: mid, sdpMLineIndex: lineIndex))
     }
     public static func reject(_ reason: SessionEndReason) -> Self { .init(kind: .reject, body: .init(reason: reason.rawValue)) }
-    public static func bye(_ reason: SessionEndReason) -> Self { .init(kind: .bye, body: .init(reason: reason.rawValue)) }
+    public static func bye(_ reason: SessionEndReason, detail: String? = nil) -> Self {
+        .init(kind: .bye, body: .init(reason: reason.rawValue, detail: detail))
+    }
     public static func pair(_ request: PairingRequest) -> Self { .init(kind: .pair, body: .init(pairing: request)) }
 
     /// The end reason carried by `reject` and `bye`.
@@ -58,10 +60,14 @@ public struct SignalBody: Codable, Sendable, Equatable {
     /// `join` and `ring`: end the Mac's current session and take this one (plan section 6, busy
     /// and take over).
     public var takeOver: Bool?
+    /// `bye` only: the diagnostics id the data channel's Bye carries, for when this copy arrives
+    /// first (plan section 15, internal_error).
+    public var detail: String?
 
     public init(sdp: String? = nil, candidate: String? = nil, sdpMid: String? = nil, sdpMLineIndex: Int32? = nil,
                 reason: String? = nil, extra: [String: String]? = nil, pairing: PairingRequest? = nil,
-                takeOver: Bool? = nil) {
+                takeOver: Bool? = nil, detail: String? = nil) {
+        self.detail = detail
         self.sdp = sdp
         self.candidate = candidate
         self.sdpMid = sdpMid

@@ -87,9 +87,10 @@ final class HostRecorder: HostSessionDelegate, @unchecked Sendable {
         }
         // Like the real host: the requested display if it is there, else the main one.
         let display = present.contains(request.displayID) ? request.displayID : 7
+        let width = lock.withLock { streamWidth }
         return .with {
             $0.displayID = display
-            $0.width = 2752
+            $0.width = width
             $0.height = 1152
             $0.frameRate = 60
             $0.codec = .hevc
@@ -99,6 +100,12 @@ final class HostRecorder: HostSessionDelegate, @unchecked Sendable {
         lock.withLock { log.append("start"); started.append(applied) }
     }
     func hostSessionStopMedia() { lock.withLock { log.append("stop") } }
+    /// The width the next apply decides, as the adaptation ladder would change it.
+    var streamWidth: UInt32 = 2752
+    func setStreamWidth(_ width: UInt32) { lock.withLock { streamWidth = width } }
+    private var keyFrames = 0
+    func hostSessionKeyFrameRequested() { lock.withLock { keyFrames += 1 } }
+    var keyFrameRequests: Int { lock.withLock { keyFrames } }
     func hostSessionStateChanged(_ state: SessionState, client: DeviceInfo?) { lock.withLock { states.append(state) } }
     private(set) var input: [(Envelope.OneOf_Body, UInt32)] = []
     func hostSessionInput(_ body: Envelope.OneOf_Body, seq: UInt32) { lock.withLock { input.append((body, seq)) } }
@@ -127,6 +134,12 @@ final class ClientRecorder: ClientSessionDelegate, @unchecked Sendable {
     var cursorBodies: [Envelope.OneOf_Body] { lock.withLock { cursor } }
     private var noticeCodes: [Farside_V1_NoticeCode] = []
     func clientSessionNotice(_ notice: Farside_V1_Notice) { lock.withLock { noticeCodes.append(notice.code) } }
+    private var reportBodies: [Envelope.OneOf_Body] = []
+    private var offsets: [Int64] = []
+    func clientSessionReport(_ body: Envelope.OneOf_Body) { lock.withLock { reportBodies.append(body) } }
+    func clientSessionClockOffset(_ microseconds: Int64) { lock.withLock { offsets.append(microseconds) } }
+    var reports: [Envelope.OneOf_Body] { lock.withLock { reportBodies } }
+    var clockOffsets: [Int64] { lock.withLock { offsets } }
 
     var snapshot: (states: [SessionState], applied: Farside_V1_StreamConfigApplied?, host: DeviceInfo?, rtts: [Double],
                    notices: [Farside_V1_NoticeCode]) {
@@ -465,5 +478,45 @@ func testIdentity(_ name: String) -> LocalIdentity {
         let p = connect()
         #expect(await eventually(4) { !p.clientRecorder.snapshot.rtts.isEmpty })
         #expect(p.clientRecorder.snapshot.rtts.allSatisfy { $0 >= 0 && $0 < 1 })
+    }
+
+    // MARK: Stream quality (Phase 5)
+
+    /// The adaptation ladder moved: the host applies the last request again, the iPad hears the
+    /// new size, and capture restarts with it.
+    @Test func reapplyRestartsMediaWithTheNewDecision() async {
+        let p = connect()
+        #expect(await eventually { p.client.state == .streaming })
+        p.hostRecorder.setStreamWidth(1920)
+        p.host.reapply()
+        #expect(await eventually { p.clientRecorder.snapshot.applied?.width == 1920 })
+        #expect(await eventually { p.hostRecorder.snapshot.log == ["apply", "start", "apply", "stop", "start"] })
+    }
+
+    /// Reapplying with nothing changed sends the same decision but leaves capture running.
+    @Test func reapplyWithoutChangeKeepsCapture() async {
+        let p = connect()
+        #expect(await eventually { p.client.state == .streaming })
+        p.host.reapply()
+        #expect(await eventually { p.hostRecorder.snapshot.log.filter { $0 == "apply" }.count == 2 })
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(!p.hostRecorder.snapshot.log.contains("stop"))
+    }
+
+    @Test func keyFrameRequestsAndReportsFlow() async {
+        let p = connect()
+        #expect(await eventually { p.client.state == .streaming })
+        p.client.requestKeyFrame()
+        #expect(await eventually { p.hostRecorder.keyFrameRequests == 1 })
+        p.host.sendReport(.clockMap(.with { $0.rtpTimestamp = 90_000; $0.hostTimeUs = 1_000_000 }))
+        p.host.sendReport(.statsReport(.with { $0.rung = 3 }))
+        #expect(await eventually { p.clientRecorder.reports.count == 2 })
+    }
+
+    /// Both sides run on this machine's clock, so the estimated offset is near zero.
+    @Test func pingsEstimateTheClockOffset() async {
+        let p = connect()
+        #expect(await eventually(4) { !p.clientRecorder.clockOffsets.isEmpty })
+        #expect(abs(p.clientRecorder.clockOffsets.last ?? .max) < 50_000)
     }
 }
