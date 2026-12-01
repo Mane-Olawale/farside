@@ -21,10 +21,14 @@ public struct RenderScene: Sendable, Equatable {
     /// It may extend past the drawable when zoomed. Nil fits the frame, letterboxed.
     public var videoRect: CGRect?
     public var cursor: CursorPlacement?
+    /// The sharper scaling filter (plan section 8, renderer; Phase 6): Catmull-Rom on luma, which
+    /// carries text's edges, instead of linear.
+    public var sharp: Bool
 
-    public init(videoRect: CGRect? = nil, cursor: CursorPlacement? = nil) {
+    public init(videoRect: CGRect? = nil, cursor: CursorPlacement? = nil, sharp: Bool = false) {
         self.videoRect = videoRect
         self.cursor = cursor
+        self.sharp = sharp
     }
 }
 
@@ -53,6 +57,7 @@ public final class MetalRenderer: @unchecked Sendable {
     private let device: MTLDevice
     private let queue: MTLCommandQueue
     private let pipeline: MTLRenderPipelineState
+    private let sharpPipeline: MTLRenderPipelineState
     private let cursorPipeline: MTLRenderPipelineState
     private let textureCache: CVMetalTextureCache
     private let drawableSize = Mutex(CGSize.zero)
@@ -73,6 +78,8 @@ public final class MetalRenderer: @unchecked Sendable {
         descriptor.fragmentFunction = library.makeFunction(name: "videoFragment")
         descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
         guard let pipeline = try? device.makeRenderPipelineState(descriptor: descriptor) else { return nil }
+        descriptor.fragmentFunction = library.makeFunction(name: "videoFragmentSharp")
+        guard let sharpPipeline = try? device.makeRenderPipelineState(descriptor: descriptor) else { return nil }
 
         // The cursor is premultiplied BGRA, blended over the video.
         let cursorDescriptor = MTLRenderPipelineDescriptor()
@@ -100,6 +107,7 @@ public final class MetalRenderer: @unchecked Sendable {
         self.device = device
         self.queue = queue
         self.pipeline = pipeline
+        self.sharpPipeline = sharpPipeline
         self.cursorPipeline = cursorPipeline
         self.textureCache = cache
     }
@@ -164,7 +172,7 @@ public final class MetalRenderer: @unchecked Sendable {
 
         let videoSize = CGSize(width: CVPixelBufferGetWidth(pixels), height: CVPixelBufferGetHeight(pixels))
         var videoQuad = Self.ndc(scene.videoRect ?? Self.fit(videoSize, in: target), in: target)
-        encoder.setRenderPipelineState(pipeline)
+        encoder.setRenderPipelineState(scene.sharp ? sharpPipeline : pipeline)
         encoder.setVertexBytes(&videoQuad, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
         encoder.setFragmentTexture(lumaTexture, index: 0)
         encoder.setFragmentTexture(chromaTexture, index: 1)
@@ -269,6 +277,46 @@ public final class MetalRenderer: @unchecked Sendable {
                                   texture2d<float> chroma [[texture(1)]]) {
         constexpr sampler s(filter::linear, address::clamp_to_edge);
         float y = (luma.sample(s, in.uv).r - 16.0 / 255.0) * (255.0 / 219.0);
+        float2 c = (chroma.sample(s, in.uv).rg - 128.0 / 255.0) * (255.0 / 224.0);
+        float3 rgb = float3(y + 1.5748 * c.y,
+                            y - 0.1873 * c.x - 0.4681 * c.y,
+                            y + 1.8556 * c.x);
+        return float4(saturate(rgb), 1);
+    }
+
+    // Catmull-Rom in nine bilinear taps: sharper than linear when scaling text, without ringing
+    // much. Luma only; chroma stays linear.
+    float catmullRom(texture2d<float> tex, sampler s, float2 uv) {
+        float2 size = float2(tex.get_width(), tex.get_height());
+        float2 pos = uv * size;
+        float2 p1 = floor(pos - 0.5) + 0.5;
+        float2 f = pos - p1;
+        float2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+        float2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+        float2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+        float2 w3 = f * f * (-0.5 + 0.5 * f);
+        float2 w12 = w1 + w2;
+        float2 t0 = (p1 - 1.0) / size;
+        float2 t3 = (p1 + 2.0) / size;
+        float2 t12 = (p1 + w2 / w12) / size;
+        float r = 0;
+        r += tex.sample(s, float2(t0.x, t0.y)).r * w0.x * w0.y;
+        r += tex.sample(s, float2(t12.x, t0.y)).r * w12.x * w0.y;
+        r += tex.sample(s, float2(t3.x, t0.y)).r * w3.x * w0.y;
+        r += tex.sample(s, float2(t0.x, t12.y)).r * w0.x * w12.y;
+        r += tex.sample(s, float2(t12.x, t12.y)).r * w12.x * w12.y;
+        r += tex.sample(s, float2(t3.x, t12.y)).r * w3.x * w12.y;
+        r += tex.sample(s, float2(t0.x, t3.y)).r * w0.x * w3.y;
+        r += tex.sample(s, float2(t12.x, t3.y)).r * w12.x * w3.y;
+        r += tex.sample(s, float2(t3.x, t3.y)).r * w3.x * w3.y;
+        return r;
+    }
+
+    fragment float4 videoFragmentSharp(VideoVertex in [[stage_in]],
+                                       texture2d<float> luma [[texture(0)]],
+                                       texture2d<float> chroma [[texture(1)]]) {
+        constexpr sampler s(filter::linear, address::clamp_to_edge);
+        float y = (catmullRom(luma, s, in.uv) - 16.0 / 255.0) * (255.0 / 219.0);
         float2 c = (chroma.sample(s, in.uv).rg - 128.0 / 255.0) * (255.0 / 224.0);
         float3 rgb = float3(y + 1.5748 * c.y,
                             y - 0.1873 * c.x - 0.4681 * c.y,
