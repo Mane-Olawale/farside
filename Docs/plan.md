@@ -1941,6 +1941,27 @@ Exit criteria:
 2. Copy and paste work in both directions, including the Command V flow.
 3. A second person completes setup and a 30-minute session using only the setup guide.
 
+Built (30 November 2026, `phase-6`). What each item became:
+
+| Item | What was built |
+| --- | --- |
+| Clipboard | Wire 1.4 ClipboardText and ClipboardAck on the control channel, text up to 1 MB in 48 KB parts. The Mac polls its pasteboard every 500 ms in a session, skips concealed, transient and auto-generated copies, and never echoes back what it received. On the iPad, Command V sends the iPad's copy first only if the pasteboard changed since the last sync (so an unchanged one is never read and never prompts), then waits up to 150 ms for the acknowledgement. Paste to Mac in the toolbar uses the system paste control. Sharing can be turned off on the Mac |
+| Shortcut remaps | The remap table is editable in Settings: hold a modifier, press a key, and the Mac gets another modifier; Restore Defaults brings back the plan's three |
+| Complete toolbar | Mission Control as a one-tap button; App Exposé, previous and next Space and the existing shortcuts in the ⌘ menu; displays by name with their place and size; a View menu; the quality menu and mute from Phase 5; Paste to Mac |
+| Three-finger gestures | Direct touch's three-finger swipes were already mapped (Phase 2). The Magic Keyboard's three-finger swipes belong to iPadOS and cannot be caught, so the toolbar carries them instead |
+| Scroll direction, pointer speed | Natural Scrolling and Trackpad Mode Pointer Speed (0.5 to 2 times the acceleration curve) in Settings |
+| Display switcher | Displays listed left to right as arranged on the Mac, each with main, left, right, above or below, and its size; Next Display in the menu and as Control-Option-Command-N on the keyboard, which the iPad keeps for itself |
+| Pencil | Click, drag and hover were already in (Phase 2). Pressure experiment: with Apple Pencil Pressure on, Pencil force goes in PointerMove (wire 1.4) and the Mac puts it on dragged events' pressure field. Whether drawing apps use it is the experiment, still to try |
+| Pointer lock | Lock Pointer in the View menu: iPadOS locks the pointer in a full-screen scene and GameController's mouse deltas and buttons go to the Mac as relative movement and clicks at the cursor |
+| Viewports | Fit, Fill and Actual Size in the View menu and Settings; Sharper Scaling uses Catmull-Rom on luma |
+| Match iPad shape | On the Mac, in Settings: for the session, the streamed display switches to the mode closest to the iPad's shape (keeping Retina, refresh rate and size where it can), made for this process only, so macOS restores it if the host stops; the original is also saved and restored at the next launch |
+| Type what I see | In Settings: printable keys go as the text the iPad's layout produced; Command, Control and Fn shortcuts, editing and navigation keys stay keys. Layout tests cover AZERTY, German and Option characters |
+| Settings screens | iPad: Settings from the Macs list and the View menu. Mac: Settings… in the menu, beside the menu's own switches |
+| App lock, privacy cover | A cover hides the app whenever it is not active, so the app switcher never stores a Mac screenshot; Require Face ID asks on launch and after a minute away |
+| Picture in Picture | Experiment, off by default: with it on, frames also feed a sample buffer layer, iPadOS opens Picture in Picture when Farside leaves the foreground, and the session keeps running instead of pausing |
+
+Exit criteria, still to do with people and devices: 1 (the manual gesture checklist), 2 (copy and paste both ways on the devices), 3 (a second person and the setup guide, which Phase 7 writes).
+
 ### Phase 7: Hardening and rollout (weeks 19 to 20)
 
 Goal: safe to run every day on your own machines, and ready for testers.
