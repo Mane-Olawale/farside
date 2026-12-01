@@ -23,6 +23,12 @@ final class HostClipboard {
         "com.agilebits.onepassword", "de.petermaurer.TransientPasteboardType",
     ]
 
+    /// The person can turn clipboard sharing off in Settings. On by default.
+    static var enabled: Bool {
+        get { UserDefaults.standard.object(forKey: "shareClipboard") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "shareClipboard") }
+    }
+
     init(session: HostSession) {
         self.session = session
     }
@@ -43,6 +49,7 @@ final class HostClipboard {
     }
 
     private func poll() {
+        guard Self.enabled else { return }
         let pasteboard = NSPasteboard.general
         guard pasteboard.changeCount != changeCount else { return }
         changeCount = pasteboard.changeCount
@@ -63,7 +70,7 @@ final class HostClipboard {
 
     /// Text or an acknowledgement from the iPad.
     func received(_ body: Envelope.OneOf_Body) {
-        guard case .clipboardText(let part) = body, let text = assembler.add(part) else { return }
+        guard Self.enabled, case .clipboardText(let part) = body, let text = assembler.add(part) else { return }
         echo.received(text)
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()

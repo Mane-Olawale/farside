@@ -11,6 +11,7 @@ final class HostApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem?
     private let controller = HostController()
     private var permissionsWindow: NSWindow?
+    private var settingsWindow: NSWindow?
 
     static func main() {
         let app = NSApplication.shared
@@ -29,6 +30,7 @@ final class HostApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func begin() {
+        DisplayShape.restoreAfterCrash()
         DistributedNotificationCenter.default().addObserver(forName: HostLaunch.showNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.showPermissions() }
         }
@@ -136,6 +138,7 @@ final class HostApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             devices.submenu = submenu
             menu.addItem(devices)
         }
+        menu.addItem(item("Settings…", #selector(showSettings)))
         menu.addItem(item(controller.needsAttention ? "Permissions… (action needed)" : "Permissions…", #selector(showPermissions)))
         if controller.peerToPeer.anyOn {
             // A tip, not a fault: the stream works, just with stalls over Wi-Fi.
@@ -188,6 +191,19 @@ final class HostApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         controller.pairing?.remove(id)
         // A session already running with it ends too.
         if controller.clientID == id { controller.disconnect() }
+    }
+
+    @objc private func showSettings() {
+        if settingsWindow == nil {
+            let window = NSWindow(contentViewController: NSHostingController(rootView: HostSettingsView(controller: controller)))
+            window.title = "Farside Host Settings"
+            window.styleMask = [.titled, .closable]
+            window.isReleasedWhenClosed = false
+            window.center()
+            settingsWindow = window
+        }
+        NSApp.activate()
+        settingsWindow?.makeKeyAndOrderFront(nil)
     }
 
     @objc private func showPermissions() {

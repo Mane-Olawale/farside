@@ -66,6 +66,7 @@
 		7ED79044C071B4B0D29309C7 /* ClientInput in Frameworks */ = {isa = PBXBuildFile; productRef = F779AAEF95AC169B2C6A485B /* ClientInput */; };
 		8073FC3CCF7C72443C10700E /* MediaCore in Frameworks */ = {isa = PBXBuildFile; productRef = CBD6E23A6BCCD0488C6C1F15 /* MediaCore */; };
 		830315D3AE11CE7CA0645A60 /* SessionTransportWebRTC in Frameworks */ = {isa = PBXBuildFile; productRef = D2FD3071F6D134CA9428ABAC /* SessionTransportWebRTC */; };
+		87BC132F2113020342206AA4 /* HostSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3E7A396DAEF253E9C7BC63A /* HostSettings.swift */; };
 		8A24781BC8994958A263C2A0 /* Telemetry in Frameworks */ = {isa = PBXBuildFile; productRef = 00FF55C29F37773664B8F7A0 /* Telemetry */; };
 		916141DFD791874E664104EA /* HostInput in Frameworks */ = {isa = PBXBuildFile; productRef = 80C4FDF2FB24F4A18FFC12EA /* HostInput */; };
 		921D7B1638696165B52B8ADD /* InputProbeApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27F010CCC84FF366C4198BB7 /* InputProbeApp.swift */; };
@@ -172,6 +173,7 @@
 		9E9A9B14EB61649671098C3F /* HostInputHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostInputHandler.swift; sourceTree = "<group>"; };
 		9FD298710A0CFC18DEFF4E42 /* WireProtocol */ = {isa = PBXFileReference; lastKnownFileType = folder; name = WireProtocol; path = Packages/WireProtocol; sourceTree = SOURCE_ROOT; };
 		A21D5F5E79F14EE223EA7ACC /* FarsideApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FarsideApp.swift; sourceTree = "<group>"; };
+		A3E7A396DAEF253E9C7BC63A /* HostSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostSettings.swift; sourceTree = "<group>"; };
 		AADD5F9F261552623A9993D8 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		B3969F0C63D65B625DA3D6A2 /* GameController.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = GameController.framework; path = System/Library/Frameworks/GameController.framework; sourceTree = SDKROOT; };
 		B4B0A7DCE9BEA9A574904509 /* HostInput */ = {isa = PBXFileReference; lastKnownFileType = folder; name = HostInput; path = Packages/HostInput; sourceTree = SOURCE_ROOT; };
@@ -485,6 +487,7 @@
 				959B17A4BE9EF2D80D41DF9A /* HostMedia.swift */,
 				122668BCE43BC3CB39D2786A /* HostPairing.swift */,
 				8E62EF4615C343480F9AC5FE /* HostPower.swift */,
+				A3E7A396DAEF253E9C7BC63A /* HostSettings.swift */,
 				943DD17E66EEA97B55CC1613 /* PeerToPeerWiFi.swift */,
 				09C3F58AE13FBF4A206FFE48 /* PermissionsView.swift */,
 			);
@@ -963,6 +966,7 @@
 				ED32CEF3B8690FF70E052743 /* HostMedia.swift in Sources */,
 				076A941218BDC2AA179781C3 /* HostPairing.swift in Sources */,
 				4F4568FC74FA5C01E0AB89A8 /* HostPower.swift in Sources */,
+				87BC132F2113020342206AA4 /* HostSettings.swift in Sources */,
 				9AFAD0C90308BC5ECDDDAFCD /* PeerToPeerWiFi.swift in Sources */,
 				B990E4E175F4BC17658177C6 /* PermissionsView.swift in Sources */,
 			);
