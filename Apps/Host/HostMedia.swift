@@ -235,6 +235,17 @@ final class HostMedia: HostSessionDelegate, @unchecked Sendable {
         input.handle(body, seq: seq)
     }
 
+    /// Clipboard messages go to the Mac's clipboard handler (plan section 10).
+    var onClipboard: (@Sendable (Envelope.OneOf_Body) -> Void)? {
+        get { lock.withLock { clipboardHandler } }
+        set { lock.withLock { clipboardHandler = newValue } }
+    }
+    private var clipboardHandler: (@Sendable (Envelope.OneOf_Body) -> Void)?
+
+    func hostSessionClipboard(_ body: Envelope.OneOf_Body) {
+        onClipboard?(body)
+    }
+
     /// At most one key frame every 300 ms on the iPad's request (plan section 8, key frame policy).
     func hostSessionKeyFrameRequested() {
         let now = ContinuousClock.now
