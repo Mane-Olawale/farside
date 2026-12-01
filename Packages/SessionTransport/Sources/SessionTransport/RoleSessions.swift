@@ -45,10 +45,13 @@ public protocol HostSessionDelegate: AnyObject, Sendable {
     /// Input from the iPad (plan section 9), only while streaming. `seq` is the envelope's, which
     /// orders pointer moves on the unreliable channel.
     func hostSessionInput(_ body: Envelope.OneOf_Body, seq: UInt32)
+    /// The iPad could not decode a frame and asks for a key frame (plan section 10).
+    func hostSessionKeyFrameRequested()
 }
 
 extension HostSessionDelegate {
     public func hostSessionInput(_ body: Envelope.OneOf_Body, seq: UInt32) {}
+    public func hostSessionKeyFrameRequested() {}
 }
 
 /// The Mac's side of one session (plan section 11, handshake): waits for Hello, answers with
@@ -109,6 +112,20 @@ public final class HostSession: SessionBase, @unchecked Sendable {
         queue.async { [self] in sendWhileStreaming(body) }
     }
 
+    /// Sends a clock map or stats report to the iPad (plan section 10). Dropped unless streaming.
+    public func sendReport(_ body: Envelope.OneOf_Body) {
+        queue.async { [self] in sendWhileStreaming(body) }
+    }
+
+    /// Applies the iPad's last request again, for example after the adaptation ladder moved: the
+    /// delegate decides afresh, the iPad hears the result, and capture restarts if it changed.
+    public func reapply() {
+        queue.async { [self] in
+            guard machine.state == .streaming, let request = lastRequest else { return }
+            configure(request)
+        }
+    }
+
     override func received(_ body: Envelope.OneOf_Body, seq: UInt32) {
         switch body {
         case .pointerMove, .pointerDelta, .button, .scroll, .key, .text, .releaseAll, .inputHeartbeat:
@@ -138,6 +155,10 @@ public final class HostSession: SessionBase, @unchecked Sendable {
         case .streamConfig(let request):
             guard client != nil, machine.state == .securing || machine.state == .streaming else { return }
             configure(request)
+
+        case .keyFrameRequest:
+            guard machine.state == .streaming else { return }
+            delegate?.hostSessionKeyFrameRequested()
 
         default:
             break
@@ -251,11 +272,17 @@ public protocol ClientSessionDelegate: AnyObject, Sendable {
     func clientSessionCursor(_ body: Envelope.OneOf_Body)
     /// Something the Mac reports that does not end the session (plan section 15).
     func clientSessionNotice(_ notice: Farside_V1_Notice)
+    /// A clock map or stats report from the Mac (plan section 10), only while streaming.
+    func clientSessionReport(_ body: Envelope.OneOf_Body)
+    /// The Mac's clock minus this one, in microseconds, after each pong.
+    func clientSessionClockOffset(_ microseconds: Int64)
 }
 
 extension ClientSessionDelegate {
     public func clientSessionCursor(_ body: Envelope.OneOf_Body) {}
     public func clientSessionNotice(_ notice: Farside_V1_Notice) {}
+    public func clientSessionReport(_ body: Envelope.OneOf_Body) {}
+    public func clientSessionClockOffset(_ microseconds: Int64) {}
 }
 
 /// The iPad's side of one session: sends Hello when the control channel opens, then asks for a
@@ -275,6 +302,7 @@ public final class ClientSession: SessionBase, @unchecked Sendable {
         self.delegate = delegate
         super.init(role: .client, signaling: signaling, timeouts: timeouts, log: log)
         onRoundTrip = { [weak delegate] rtt in delegate?.clientSessionRoundTrip(rtt) }
+        onClockOffset = { [weak delegate] offset in delegate?.clientSessionClockOffset(offset) }
     }
 
     /// Connects. The transport waits for the host's offer.
@@ -330,6 +358,11 @@ public final class ClientSession: SessionBase, @unchecked Sendable {
         }
     }
 
+    /// Asks the Mac for a key frame, as a backup to the transport's own request (plan section 10).
+    public func requestKeyFrame() {
+        queue.async { [self] in sendWhileStreaming(.keyFrameRequest(.init())) }
+    }
+
     /// The app left the foreground (plan section 7, app lifecycle): the Mac stops capture and
     /// releases held input, and the session waits.
     public func pause() {
@@ -354,6 +387,10 @@ public final class ClientSession: SessionBase, @unchecked Sendable {
         case .cursorShape, .cursorState, .cursorPosition:
             guard machine.state == .streaming else { return }
             delegate?.clientSessionCursor(body)
+
+        case .clockMap, .statsReport:
+            guard machine.state == .streaming else { return }
+            delegate?.clientSessionReport(body)
 
         case .notice(let notice):
             delegate?.clientSessionNotice(notice)

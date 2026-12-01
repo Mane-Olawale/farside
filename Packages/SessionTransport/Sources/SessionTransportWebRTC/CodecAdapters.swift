@@ -3,6 +3,7 @@
 import CoreVideo
 import Foundation
 import MediaCore
+import SessionTransport
 @preconcurrency import WebRTC
 
 enum CodecNames {
@@ -58,10 +59,29 @@ final class EncoderAdapter: NSObject, RTCVideoEncoder, @unchecked Sendable {
     private var bitrate = 0
     /// A key frame was asked for and not yet submitted. Survives the asking frame being replaced.
     private var keyFrameWanted = false
+    private var counters = EncoderCounters()
+    private let onEncoded: (@Sendable (EncodedFrameReport) -> Void)?
 
-    init(codec: VideoCodec, make: @escaping @Sendable (VideoCodec, Int, Int, Int) -> FrameEncoding?) {
+    init(codec: VideoCodec, make: @escaping @Sendable (VideoCodec, Int, Int, Int) -> FrameEncoding?,
+         onEncoded: (@Sendable (EncodedFrameReport) -> Void)? = nil) {
         self.codec = codec
         self.make = make
+        self.onEncoded = onEncoded
+    }
+
+    /// The next frame submitted is a key frame (plan section 8, key frame policy).
+    func requestKeyFrame() {
+        lock.withLock { keyFrameWanted = true }
+    }
+
+    /// Encoder work since the last call, including frames the gate replaced.
+    func takeCounters() -> EncoderCounters {
+        var taken = lock.withLock {
+            defer { counters = EncoderCounters() }
+            return counters
+        }
+        taken.droppedAtGate = gate.takeReplacedCount()
+        return taken
     }
 
     func setCallback(_ callback: RTCVideoEncoderCallback?) {
@@ -117,9 +137,25 @@ final class EncoderAdapter: NSObject, RTCVideoEncoder, @unchecked Sendable {
                 next = gate.finish()
                 continue
             }
+            let started = HostClock.now()
             encoder.encodeFrame(item.pixels, number: UInt64(UInt32(bitPattern: item.rtpTimestamp)),
                                 displayTicks: UInt64(max(item.timeStampNs, 0)), forceKeyFrame: key) { [weak self] encoded in
                 guard let self else { return }
+                let seconds = HostClock.seconds(HostClock.now() &- started)
+                self.lock.withLock {
+                    if let encoded {
+                        self.counters.frames += 1
+                        self.counters.bytes += encoded.data.count
+                        self.counters.encodeSeconds += seconds
+                        if encoded.isKeyFrame { self.counters.keyFrames += 1 }
+                    } else {
+                        self.counters.failed += 1
+                    }
+                }
+                if let encoded {
+                    self.onEncoded?(EncodedFrameReport(rtpTimestamp: UInt32(bitPattern: item.rtpTimestamp),
+                                                       captureNs: item.timeStampNs, isKeyFrame: encoded.isKeyFrame))
+                }
                 if let encoded, let callback = self.lock.withLock({ self.callback }) {
                     let image = RTCEncodedImage()
                     image.buffer = encoded.data
@@ -172,15 +208,25 @@ final class EncoderAdapter: NSObject, RTCVideoEncoder, @unchecked Sendable {
 final class EncoderFactory: NSObject, RTCVideoEncoderFactory, @unchecked Sendable {
     private let codecs: [VideoCodec]
     private let make: @Sendable (VideoCodec, Int, Int, Int) -> FrameEncoding?
+    private let onEncoded: (@Sendable (EncodedFrameReport) -> Void)?
+    private let lock = NSLock()
+    private weak var latest: EncoderAdapter?
 
-    init(codecs: [VideoCodec], make: @escaping @Sendable (VideoCodec, Int, Int, Int) -> FrameEncoding?) {
+    init(codecs: [VideoCodec], make: @escaping @Sendable (VideoCodec, Int, Int, Int) -> FrameEncoding?,
+         onEncoded: (@Sendable (EncodedFrameReport) -> Void)? = nil) {
         self.codecs = codecs
         self.make = make
+        self.onEncoded = onEncoded
     }
+
+    /// The encoder WebRTC created last, which is the one in use.
+    var current: EncoderAdapter? { lock.withLock { latest } }
 
     func createEncoder(_ info: RTCVideoCodecInfo) -> (any RTCVideoEncoder)? {
         guard let codec = CodecNames.codec(info.name), codecs.contains(codec) else { return nil }
-        return EncoderAdapter(codec: codec, make: make)
+        let adapter = EncoderAdapter(codec: codec, make: make, onEncoded: onEncoded)
+        lock.withLock { latest = adapter }
+        return adapter
     }
 
     func supportedCodecs() -> [RTCVideoCodecInfo] { codecs.map(CodecNames.info) }

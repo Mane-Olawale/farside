@@ -46,6 +46,8 @@ public final class WebRTCTransport: SessionTransport, @unchecked Sendable {
     private let audio: AudioRole
 
     private let factory: RTCPeerConnectionFactory
+    private let encoders: EncoderFactory
+    private var videoSender: RTCRtpSender?
     private var connection: RTCPeerConnection!
     private let observer = Observer()
     private var injector: FrameInjector?
@@ -93,8 +95,9 @@ public final class WebRTCTransport: SessionTransport, @unchecked Sendable {
         case .send(let input): input.device
         case .receive(let output): output.device
         }
+        encoders = EncoderFactory(codecs: configuration.codecs, make: makeEncoder, onEncoded: handlers.encoded)
         factory = RTCPeerConnectionFactory(
-            encoderFactory: EncoderFactory(codecs: configuration.codecs, make: makeEncoder),
+            encoderFactory: encoders,
             decoderFactory: DecoderFactory(codecs: configuration.codecs, make: makeDecoder),
             audioDevice: audioDevice)
         if let frame = handlers.frame {
@@ -161,6 +164,7 @@ public final class WebRTCTransport: SessionTransport, @unchecked Sendable {
                 encoding.maxFramerate = NSNumber(value: configuration.maxFrameRate)
             }
             transceiver.sender.parameters = parameters
+            videoSender = transceiver.sender
         }
         self.source = source
         self.injector = injector
@@ -298,6 +302,27 @@ public final class WebRTCTransport: SessionTransport, @unchecked Sendable {
 
     public func push(_ pixels: PixelBufferBox, timestampNs: Int64) {
         injector?.push(pixels, timestampNs: timestampNs)
+    }
+
+    public func requestKeyFrame() {
+        encoders.current?.requestKeyFrame()
+    }
+
+    public func takeEncoderCounters() -> EncoderCounters {
+        encoders.current?.takeCounters() ?? EncoderCounters()
+    }
+
+    /// The adaptation ladder's ceiling, on the sender (plan section 8, transport settings).
+    public func setSendLimits(_ limits: SendLimits) {
+        queue.async { [self] in
+            guard !isClosed, let sender = videoSender else { return }
+            let parameters = sender.parameters
+            for encoding in parameters.encodings {
+                encoding.maxBitrateBps = NSNumber(value: max(limits.maxBitrateKbps, configuration.minBitrateKbps) * 1000)
+                encoding.maxFramerate = NSNumber(value: limits.maxFrameRate)
+            }
+            sender.parameters = parameters
+        }
     }
 
     public func close() {
