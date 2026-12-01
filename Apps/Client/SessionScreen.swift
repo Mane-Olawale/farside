@@ -1,4 +1,5 @@
 import InputModel
+import MediaCore
 import SessionTransport
 import SwiftUI
 
@@ -22,6 +23,17 @@ struct SessionScreen: View {
             if connection.state != .streaming {
                 StatusPanel(connection: connection, close: close)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+
+            if connection.slowConnection, connection.notice == nil {
+                Label("Slow connection: lowered the picture quality to keep up.", systemImage: "wifi.exclamationmark")
+                    .font(.footnote)
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                    .background(.black.opacity(0.6), in: Capsule())
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                    .padding(.bottom, 24)
+                    .allowsHitTesting(false)
             }
 
             if let notice = connection.notice, connection.state == .streaming {
@@ -136,6 +148,16 @@ private struct ControlPill: View {
                     }
                     .accessibilityLabel("Display")
                 }
+                QualityMenu(connection: connection)
+                if connection.preferences.audio {
+                    Button {
+                        connection.preferences.muted.toggle()
+                        connection.preferencesChanged()
+                    } label: {
+                        Image(systemName: connection.preferences.muted ? "speaker.slash" : "speaker.wave.2")
+                    }
+                    .accessibilityLabel(connection.preferences.muted ? "Unmute Mac audio" : "Mute Mac audio")
+                }
                 Divider().frame(height: 20)
             }
 
@@ -218,6 +240,36 @@ private struct ModifierButton: View {
         }
         .accessibilityLabel(name)
         .accessibilityValue(locked ? "Locked" : sticky ? "On for the next key" : "Off")
+    }
+}
+
+/// Quality preference, data saver and Mac audio (plan section 7, floating toolbar: quality).
+private struct QualityMenu: View {
+    let connection: ConnectionModel
+
+    var body: some View {
+        let preferences = connection.preferences
+        Menu {
+            Picker("Quality", selection: Binding(get: { preferences.quality }, set: {
+                preferences.quality = $0
+                connection.preferencesChanged()
+            })) {
+                Text("Sharper").tag(QualityMode.sharper)
+                Text("Balanced").tag(QualityMode.balanced)
+                Text("Smoother").tag(QualityMode.smoother)
+            }
+            Toggle("Data Saver", isOn: Binding(get: { preferences.dataSaver }, set: {
+                preferences.dataSaver = $0
+                connection.preferencesChanged()
+            }))
+            Toggle("Mac Audio", isOn: Binding(get: { preferences.audio }, set: {
+                preferences.audio = $0
+                connection.preferencesChanged()
+            }))
+        } label: {
+            Image(systemName: "dial.medium")
+        }
+        .accessibilityLabel("Quality")
     }
 }
 
@@ -324,6 +376,15 @@ private struct StatsOverlay: View {
                  s.jitterBufferMs.map { String(format: "jitter buffer %.1f ms", $0) })
             line("Loss", String(format: "%.0f packets, %.0f freezes, %.0f dropped", s.packetsLost ?? 0, s.freezes ?? 0, s.framesDropped ?? 0), nil)
             line("Display", "\(s.replacedBeforeRefresh) replaced, \(s.skippedRefreshes) refreshes skipped", nil)
+            line("Ladder", s.rung.map { "rung \($0)" + (s.frameRate.map { ", \($0) fps" } ?? "") } ?? "–",
+                 s.estimateMbps.map { String(format: "estimate %.1f Mbps", $0) })
+            line("Mac", s.hostEncodeMs.map { String(format: "encode %.1f ms", $0) } ?? "–",
+                 s.refinements > 0 ? "\(s.refinements) refinements" : nil)
+            line("Frame age", s.frameAgeP50.map { String(format: "%.0f ms median", $0) } ?? "–",
+                 s.frameAgeP95.map { String(format: "%.0f ms p95", $0) })
+            if !s.limitReasons.isEmpty {
+                line("Capped", s.limitReasons.joined(separator: ", "), nil)
+            }
             if let first = connection.timeToFirstFrame {
                 line("First frame", String(format: "%.2f s after Connect", first), nil)
             }
