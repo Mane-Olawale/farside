@@ -293,7 +293,11 @@ final class ConnectionModel: Identifiable {
     /// Mac stops capture and releases held input, and resumes on return.
     func appBackgrounded() {
         inForeground = false
+        // A reconnect in progress stops here and starts again on return. Clearing the flag
+        // matters: left set, the return would see a reconnect "running" and never start one.
         retryTask?.cancel()
+        retryTask = nil
+        reconnecting = false
         guard state == .streaming || state == .recovering, let session else { return }
         // A few seconds to get the Pause out before iPadOS suspends the app.
         let task = UIApplication.shared.beginBackgroundTask(withName: "Pause the session")
@@ -313,6 +317,11 @@ final class ConnectionModel: Identifiable {
         }
     }
 
+    /// Whether the ended screen offers Reconnect: the reasons a second try can fix.
+    func canRetry(after reason: SessionEndReason) -> Bool {
+        !reconnecting && [.networkLost, .pathTimeout, .ringTimeout, .hostSleeping].contains(reason)
+    }
+
     private func shouldReconnect(after reason: SessionEndReason) -> Bool {
         guard everStreamed, !closedByUser else { return false }
         return [.networkLost, .pathTimeout].contains(reason)
@@ -330,14 +339,23 @@ final class ConnectionModel: Identifiable {
                 try? await Task.sleep(for: .seconds(delay))
                 guard let self, !Task.isCancelled, self.reconnecting else { return }
                 self.attempt()
-                // Wait for this attempt to stream or end.
-                while !Task.isCancelled, self.state != .streaming, self.state.isActive {
+                // Wait for this attempt to stream or end. It starts from idle, so an attempt
+                // whose first state has not arrived yet is not taken for one that ended.
+                while !Task.isCancelled, self.state != .streaming, self.state == .idle || self.state.isActive {
                     try? await Task.sleep(for: .milliseconds(100))
                 }
+                if Task.isCancelled { return }
                 if self.state == .streaming { return }
             }
             self?.reconnecting = false
         }
+    }
+
+    /// Reconnect from the ended screen, for when the automatic attempts ran out.
+    func retry() {
+        guard !reconnecting else { return }
+        closedByUser = false
+        reconnect()
     }
 
     private func attempt() {
@@ -349,6 +367,7 @@ final class ConnectionModel: Identifiable {
         transport = nil
         previous = nil
         setupError = nil
+        state = .idle
         start()
     }
 
